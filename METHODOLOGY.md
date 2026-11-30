@@ -361,8 +361,8 @@ is `github-job-full-v2`, recorded in the output independently of the workload su
 within a score. `cells.duration` and `unstableCells` follow the selected method;
 `cells.work` and `byCpu` remain work-only diagnostics. Missing full timings on successful
 samples prevent qualified composite ranking; the existing attempt/reliability thresholds remain.
-The public website instead shows descriptive full-time medians and fastest-listed-normalized
-grades, not this scorer's baseline-normalized composite Speed/Value/Score.
+The public website instead shows descriptive full-time medians, not this scorer's
+baseline-normalized composite Speed/Value/Score.
 
 ## Ranking rules
 

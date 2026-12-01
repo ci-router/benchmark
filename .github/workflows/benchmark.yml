@@ -47,7 +47,7 @@ jobs:
   plan:
     if: ${{ github.event_name != 'schedule' || (github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.run_attempt == 1) }}
     name: plan
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2-ubuntu-2404
     permissions: {}
     timeout-minutes: 5
     outputs:
@@ -170,7 +170,7 @@ jobs:
     name: collect
     needs: [plan, run]
     if: ${{ always() && needs.plan.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || github.run_attempt == 1) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2-ubuntu-2404
     timeout-minutes: 10
     permissions:
       contents: write

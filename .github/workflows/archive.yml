@@ -23,7 +23,7 @@ jobs:
   archive:
     name: archive
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubicloud-standard-2-ubuntu-2404
     timeout-minutes: 15
     permissions:
       contents: write

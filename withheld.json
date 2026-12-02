@@ -1,0 +1,6 @@
+[
+  { "run": "45910776370-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
+  { "run": "45937923033-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
+  { "run": "45940478164-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
+  { "run": "45982612177-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" }
+]

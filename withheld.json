@@ -1,6 +1,62 @@
 [
-  { "run": "45910776370-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
-  { "run": "45937923033-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
-  { "run": "45940478164-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" },
-  { "run": "45982612177-1", "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)" }
+  {
+    "run": "45910776370-1",
+    "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45937923033-1",
+    "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45940478164-1",
+    "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45982612177-1",
+    "reason": "briq medium profile sampled 26-27 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45909804738-1",
+    "reason": "briq small profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45930037062-1",
+    "reason": "briq small profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45930630424-1",
+    "reason": "briq small profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45911552887-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45943424975-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "45944012325-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "46206638960-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "46208138439-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "46209023096-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "46211594775-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "46216234232-1",
+    "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  }
 ]

@@ -110,3 +110,11 @@ test('a ready-to-run node-deps cohort config exists and plans on every offering'
   const full = parseCohortConfig(JSON.parse(readFileSync(join(root, 'bench', 'repush-cohorts', 'A1-direct.json'), 'utf8')));
   for (const o of cfg.offerings) assert.ok(o.estimatedMicroUsdPerRun <= full.offerings.find((f) => f.route === o.route).estimatedMicroUsdPerRun);
 });
+
+test('a node-deps job is bounded to 10 minutes, and its cohort estimates are the list rate for that bound', () => {
+  const wf = readFileSync(join(root, '.github', 'workflows', 'repush.yml'), 'utf8');
+  assert.match(wf, /timeout-minutes: \$\{\{ inputs\.workload == 'node-deps' && 10 \|\| 30 \}\}/);
+  const cfg = parseCohortConfig(JSON.parse(readFileSync(join(root, 'bench', 'repush-cohorts', 'A1-direct-deps.json'), 'utf8')));
+  const perMinute = { 'github-hosted-4vcpu': 0, 'depot-ubuntu-4vcpu': 0.012, 'blacksmith-hosted-4vcpu': 0.008, 'namespace-hosted-4vcpu': 0.012 };
+  for (const o of cfg.offerings) assert.equal(o.estimatedMicroUsdPerRun, Math.round(perMinute[o.route] * 10 * 1e6), o.route);
+});

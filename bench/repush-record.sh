@@ -44,7 +44,7 @@ validate() {
   printf '%s' "${EDIT_ID:-}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || bad EDIT_ID
   printf '%s' "${COHORT:-}" | grep -Eq '^[A-Z][A-Z0-9]{0,3}$' || bad COHORT
   printf '%s' "${ROUTE:-}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || bad ROUTE
-  [ "${WORKLOAD:-}" = node-typescript ] || bad WORKLOAD
+  case "${WORKLOAD:-}" in node-typescript | node-deps) ;; *) bad WORKLOAD ;; esac
 }
 
 first_cache_path() {

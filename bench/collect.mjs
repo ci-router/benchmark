@@ -9,7 +9,7 @@
 // Usage (environment: GITHUB_TOKEN, GITHUB_REPOSITORY, RUN_ID, RUN_ATTEMPT):
 //   node bench/collect.mjs --artifacts <dir> --out <dir>
 // Writes <out>/results/<suite>/<runId>-<attempt>.jsonl
-import { lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,9 +59,9 @@ export function readRouteCaches(path) {
   return caches;
 }
 
-/** The valid workload ids: directories under workloads/. */
+/** The valid workload ids: directories under workloads/, except the re-push-only ones. */
 export function readWorkloadIds(dir) {
-  return new Set(readdirSync(dir).filter((n) => ID_RE.test(n) && statSync(join(dir, n)).isDirectory()));
+  return new Set(readdirSync(dir).filter((n) => ID_RE.test(n) && statSync(join(dir, n)).isDirectory() && !existsSync(join(dir, n, 'repush-only'))));
 }
 
 export function readSuiteVersion(path) {

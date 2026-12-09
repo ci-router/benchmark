@@ -361,6 +361,20 @@ test('a failed, cancelled or skipped job still gives a row; an unfinished one is
   assert.ok(unfinished.checks.some((c) => c.check === 'unfinished-job' && c.runId === 101));
 });
 
+test('a row with no artifact takes its workload from the other arm of the slot, flagged, and two workloads in one slot are flagged', () => {
+  const coldId = { arm: 'cold', armOrder: 1, backend: null };
+  const cold = () => run(100, { identity: coldId });
+  const warmDeps = artifactFor({ workload: 'node-deps', cacheKey: 'repush-a1-1-github-actions-cache-node-deps' });
+  const onlyWarm = build([cold(), run(101)], { readArtifact: (p) => (p.includes('-warm-') ? warmDeps : null) });
+  assert.deepEqual(onlyWarm.rows.map((r) => r.workload), ['node-deps', 'node-deps']);
+  assert.ok(onlyWarm.checks.some((c) => c.check === 'slot-workload-inferred' && c.runId === 100));
+  const none = build([cold(), run(101)], { readArtifact: () => null });
+  assert.deepEqual(none.rows.map((r) => r.workload), [null, null]);
+  const coldTs = artifactFor({ ...coldId, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null, ours: null } });
+  const mixed = build([cold(), run(101)], { readArtifact: (p) => (p.includes('-warm-') ? warmDeps : coldTs) });
+  assert.ok(mixed.checks.some((c) => c.check === 'slot-workload-mismatch'));
+});
+
 test('a warm arm that fell back is a row with status fallback and its reason, never dropped', () => {
   const miss = artifactFor({ cache: { hit: false, restoreBytes: 0, markerMatch: false } });
   const { rows } = build([run(101)], { readArtifact: () => miss });

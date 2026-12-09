@@ -372,7 +372,7 @@ export function buildRepushRows(runs, ctx) {
         armOrder: id.armOrder,
         editId: id.editId,
         route: id.route,
-        workload: artifact?.workload ?? 'node-typescript',
+        workload: artifact?.workload ?? null,
         rep: 1,
         cacheMode: warm ? 'warm' : 'cold',
         cacheBackend: warm ? id.backend : null,
@@ -416,6 +416,16 @@ export function buildRepushRows(runs, ctx) {
   }
   for (const group of slots.values()) {
     const slotId = group[0].slotId;
+    const known = new Set(group.map((r) => r.workload).filter((w) => w !== null));
+    if (known.size > 1) flag('slot-workload-mismatch', { slotId });
+    else if (known.size === 1) {
+      for (const r of group) {
+        if (r.workload === null) {
+          r.workload = [...known][0];
+          flag('slot-workload-inferred', { slotId, runId: r.runId });
+        }
+      }
+    }
     if (!group.some((r) => r.arm === 'cold')) flag('slot-missing-cold', { slotId });
     if (!group.some((r) => r.arm === 'warm')) flag('slot-missing-warm', { slotId });
     if (new Set(group.map((r) => r.editId)).size > 1) flag('slot-edit-mismatch', { slotId });

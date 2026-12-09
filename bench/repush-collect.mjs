@@ -97,7 +97,7 @@ export function readRepushArtifact(path) {
         workSeconds: seconds(t.workSeconds),
         saveSeconds: seconds(t.saveSeconds),
       },
-      cache: { hit: bool(c.hit), restoreBytes: int(c.restoreBytes, 0, MAX_BYTES), markerMatch: bool(c.markerMatch) },
+      cache: { hit: bool(c.hit), restoreBytes: int(c.restoreBytes, 0, MAX_BYTES), markerMatch: bool(c.markerMatch), ours: bool(c.ours) },
     };
   } catch {
     return null;
@@ -206,13 +206,20 @@ function mechanismReuse({ backend, artifact, receipt }) {
   const cache = artifact?.cache ?? null;
   switch (backend) {
     case 'ci-router-geo-cache': {
+      // Two independent proofs that the router's cache served the restore: its receipt says the cache was
+      // upgraded, or the job saw the router's cache URL (a /k/ path; never the URL itself).
       const upgraded = receipt?.cache?.upgraded ?? null;
+      const ours = cache?.ours ?? null;
       const bytes = cache?.restoreBytes ?? receipt?.cache?.restoreBytes ?? null;
-      const negative = negativeCache(cache) ?? (upgraded === false ? 'cache-not-upgraded' : null);
+      const negative = negativeCache(cache) ?? (upgraded === false ? 'cache-not-upgraded' : null) ?? (ours === false ? 'cache-not-ours' : null);
       if (negative) return fallback(negative);
       if (upgraded === true && bytes !== null && bytes > 0) {
         return proven(['cache.upgraded', 'restoreBytes>0', ...(cache?.hit === true ? ['cache.hit'] : []), ...(cache?.markerMatch === true ? ['marker.slot'] : [])]);
       }
+      if (ours === true && cache.hit === true && bytes !== null && bytes > 0 && cache.markerMatch === true) {
+        return proven(['cache.url', 'restoreBytes>0', 'marker.slot', 'cache.hit']);
+      }
+      if (ours === true) return unproven('cache-proof-incomplete');
       if (upgraded === null) return unproven(receipt ? 'receipt-without-cache-upgrade' : 'no-receipt');
       return unproven('restore-bytes-unknown');
     }

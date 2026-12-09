@@ -129,7 +129,7 @@ test('record finish writes the artifact: identity, timings, cache proof and the 
     phase: 'measure', cohort: 'A1', slotId: 'a1-1', arm: 'warm', armOrder: 2, backend: 'github-actions-cache', editId: 'edit-1', route: 'github-hosted-4vcpu', workload: 'node-typescript',
   });
   assert.equal(a.cacheKey, 'repush-a1-1-github-actions-cache-node-typescript');
-  assert.deepEqual(a.cache, { hit: true, restoreBytes: 4096, markerMatch: true });
+  assert.deepEqual(a.cache, { hit: true, restoreBytes: 4096, markerMatch: true, ours: null });
   assert.ok(a.timings.workSeconds >= 1);
   assert.equal(a.timings.restoreSeconds, null);
 });
@@ -142,7 +142,7 @@ test('record finish for a cold arm has no cache key and no cache proof', () => {
   assert.equal(a.arm, 'cold');
   assert.equal(a.backend, null);
   assert.equal(a.cacheKey, null);
-  assert.deepEqual(a.cache, { hit: null, restoreBytes: null, markerMatch: null });
+  assert.deepEqual(a.cache, { hit: null, restoreBytes: null, markerMatch: null, ours: null });
 });
 
 test('record finish reads a damaged probe file as unknown and an odd CACHE_HIT as null', () => {
@@ -151,7 +151,7 @@ test('record finish reads a damaged probe file as unknown and an odd CACHE_HIT a
   const r = sh(record, ['finish'], { ...identity, REPUSH_OUT: out, CACHE_HIT: 'maybe' }, root);
   assert.equal(r.status, 0, r.stderr);
   const a = JSON.parse(readFileSync(join(out, 'repush.json'), 'utf8'));
-  assert.deepEqual(a.cache, { hit: null, restoreBytes: null, markerMatch: null });
+  assert.deepEqual(a.cache, { hit: null, restoreBytes: null, markerMatch: null, ours: null });
 });
 
 // ---- the edit
@@ -204,4 +204,33 @@ test('record finish writes the key each backend really uses, and the cold-disabl
   const cold = key({ ARM: 'cold', BACKEND: '', ARM_ORDER: '1', COLD_DISABLED_BY: 'volumes-repo-unlisted' });
   assert.equal(cold.coldDisabledBy, 'volumes-repo-unlisted');
   assert.equal(cold.cacheKey, null);
+});
+
+test('probe records only whether the cache URL is ours (a /k/ path), as a boolean, and never the URL', () => {
+  const run = (url) => {
+    const dir = benchDirWithCache();
+    const out = tmp('out-');
+    const env = { ...identity, BENCH_DIR: dir, REPUSH_OUT: out, ...(url === undefined ? {} : { ACTIONS_CACHE_URL: url }) };
+    assert.equal(sh(record, ['marker-write'], env, root).status, 0);
+    const p = sh(record, ['probe'], env, root);
+    assert.equal(p.status, 0, p.stderr);
+    const f = sh(record, ['finish'], env, root);
+    assert.equal(f.status, 0, f.stderr);
+    const text = readFileSync(join(out, 'repush.json'), 'utf8') + readFileSync(join(out, 'probe.json'), 'utf8') + p.stdout + p.stderr + f.stdout + f.stderr;
+    if (url) assert.ok(!text.includes(url) && !text.includes('secret-key'), 'the URL is never recorded');
+    return JSON.parse(readFileSync(join(out, 'repush.json'), 'utf8')).cache;
+  };
+  assert.equal(run('https://cache.example.test/k/secret-key/').ours, true);
+  assert.equal(run('https://acache.example.test/xyz/secret-key/').ours, false);
+  assert.equal(run('https://results-receiver.actions.githubusercontent.com/').ours, false);
+  assert.equal(run(undefined).ours, null);
+  assert.equal(run('').ours, null);
+  assert.deepEqual(run('https://cache.example.test/k/secret-key/'), { hit: null, restoreBytes: run('https://cache.example.test/k/secret-key/').restoreBytes, markerMatch: true, ours: true });
+});
+
+test('finish still reads a probe file written before the URL proof existed', () => {
+  const out = tmp('out-');
+  writeFileSync(join(out, 'probe.json'), '{"restoreBytes":10,"markerMatch":true}\n');
+  assert.equal(sh(record, ['finish'], { ...identity, REPUSH_OUT: out, CACHE_HIT: 'true' }, root).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'repush.json'), 'utf8')).cache, { hit: true, restoreBytes: 10, markerMatch: true, ours: null });
 });

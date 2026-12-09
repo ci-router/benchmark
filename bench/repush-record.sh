@@ -3,7 +3,7 @@
 # sets from the dispatch inputs, is checked here again, and never printed.
 #   repush-record.sh validate       refuse an identity the collector would not accept
 #   repush-record.sh marker-write   prime: leave this slot's id in the cached directory
-#   repush-record.sh probe          measure: how many bytes were restored, and is it this slot's marker
+#   repush-record.sh probe          measure: bytes restored, is it this slot's marker, is the cache URL the router's
 #   repush-record.sh finish         write $REPUSH_OUT/repush.json (identity, timings, cache proof)
 set -eu
 set -o pipefail
@@ -66,7 +66,15 @@ probe() {
   bytes=${bytes:-0}
   match=false
   if [ -f "$dir/.repush-slot" ] && [ "$(cat "$dir/.repush-slot")" = "$SLOT_ID" ]; then match=true; fi
-  printf '{"restoreBytes":%s,"markerMatch":%s}\n' "$bytes" "$match" >"$out/probe.json"
+  # Whether the cache URL is the router's (its path has a /k/ segment). A boolean only: the URL and the keys
+  # in it are never printed or written.
+  ours=null
+  case "${ACTIONS_CACHE_URL:-}" in
+    '') ;;
+    */k/*) ours=true ;;
+    *) ours=false ;;
+  esac
+  printf '{"restoreBytes":%s,"markerMatch":%s,"cacheOurs":%s}\n' "$bytes" "$match" "$ours" >"$out/probe.json"
 }
 
 finish() {
@@ -77,10 +85,17 @@ finish() {
   case "${CACHE_HIT:-}" in true) hit=true ;; false) hit=false ;; esac
   bytes=null
   match=null
+  ours=null
   if [ -f "$out/probe.json" ] && [ "$(wc -c <"$out/probe.json")" -lt 256 ]; then
-    b=$(sed -n 's/^{"restoreBytes":\([0-9][0-9]*\),"markerMatch":\(true\|false\)}$/\1/p' "$out/probe.json")
-    m=$(sed -n 's/^{"restoreBytes":\([0-9][0-9]*\),"markerMatch":\(true\|false\)}$/\2/p' "$out/probe.json")
-    if [ -n "$b" ] && [ -n "$m" ]; then bytes=$b; match=$m; fi
+    probe_re='^\{"restoreBytes":([0-9]+),"markerMatch":(true|false)(,"cacheOurs":(true|false|null))?\}$'
+    b=$(sed -En "s/$probe_re/\\1/p" "$out/probe.json")
+    m=$(sed -En "s/$probe_re/\\2/p" "$out/probe.json")
+    o=$(sed -En "s/$probe_re/\\4/p" "$out/probe.json")
+    if [ -n "$b" ] && [ -n "$m" ]; then
+      bytes=$b
+      match=$m
+      [ -z "$o" ] || ours=$o
+    fi
   fi
   backend=null
   key=null
@@ -94,8 +109,8 @@ finish() {
   elif [ -n "${COLD_DISABLED_BY:-}" ]; then
     cold_by="\"$COLD_DISABLED_BY\""
   fi
-  printf '{"schema":"repush-arm-v1","phase":"%s","cohort":"%s","slotId":"%s","arm":"%s","armOrder":%s,"backend":%s,"editId":"%s","route":"%s","workload":"%s","cacheKey":%s,"coldDisabledBy":%s,"timings":%s,"cache":{"hit":%s,"restoreBytes":%s,"markerMatch":%s}}\n' \
-    "$PHASE" "$COHORT" "$SLOT_ID" "$ARM" "$ARM_ORDER" "$backend" "$EDIT_ID" "$ROUTE" "$WORKLOAD" "$key" "$cold_by" "$timings" "$hit" "$bytes" "$match" >"$out/repush.json"
+  printf '{"schema":"repush-arm-v1","phase":"%s","cohort":"%s","slotId":"%s","arm":"%s","armOrder":%s,"backend":%s,"editId":"%s","route":"%s","workload":"%s","cacheKey":%s,"coldDisabledBy":%s,"timings":%s,"cache":{"hit":%s,"restoreBytes":%s,"markerMatch":%s,"ours":%s}}\n' \
+    "$PHASE" "$COHORT" "$SLOT_ID" "$ARM" "$ARM_ORDER" "$backend" "$EDIT_ID" "$ROUTE" "$WORKLOAD" "$key" "$cold_by" "$timings" "$hit" "$bytes" "$match" "$ours" >"$out/repush.json"
 }
 
 case "${1:-}" in

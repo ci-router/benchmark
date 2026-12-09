@@ -418,6 +418,7 @@ export function buildRepushRows(runs, ctx) {
     const slotId = group[0].slotId;
     const known = new Set(group.map((r) => r.workload).filter((w) => w !== null));
     if (known.size > 1) flag('slot-workload-mismatch', { slotId });
+    else if (known.size === 0) flag('slot-workload-unknown', { slotId });
     else if (known.size === 1) {
       for (const r of group) {
         if (r.workload === null) {

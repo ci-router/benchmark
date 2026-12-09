@@ -505,8 +505,11 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   cache hit alone cannot say which mechanism served it.
 - The collector checks, per slot, that a cold and a warm arm are present, that
   every arm has the same `editId` and route, that no arm repeats, and that the
-  start order matches `armOrder`. Findings go to `checks.json`; they never remove a
-  row.
+  start order matches `armOrder`. A row's `workload` comes from the arm's own artifact, never
+  from a default: an arm with no artifact takes the workload its slot's other arm recorded
+  (`slot-workload-inferred`), two different workloads in one slot are `slot-workload-mismatch`,
+  and a slot where no arm has an artifact is `slot-workload-unknown` with `workload: null`.
+  Findings go to `checks.json`; they never remove a row.
 
 ### Rows
 

@@ -414,6 +414,22 @@ The driver is `bench/repush-slot.mjs`, the workflow `.github/workflows/repush.ym
 attempt), the collector `bench/repush-collect.mjs`. Cohort configs live in
 `bench/repush-cohorts/`.
 
+### The workloads
+
+- `node-typescript` (the suite's workload): a full build and test run, about eight
+  minutes of `work`. It shows what a re-push costs end to end, but a dependency cache
+  can change only the install (seconds) next to it, so the effect hides in the job time.
+- `node-deps` (re-push only, not a suite workload): the same pinned Node, TypeScript
+  checkout, `npm ci` install, cache paths and one-line edit, with a `work.sh` that
+  takes seconds: `npm ls --depth=0`, loading `esbuild` (a package with a native binary)
+  and starting `hereby`. It proves `node_modules` is usable and leaves the job time to
+  what the cache changes: restore and install. A job is bounded to 10 minutes, and the
+  cohort config `A1-direct-deps.json` estimates each run at the list rate for 10 minutes.
+  It is not scored: its directory holds a `repush-only` file, so `listWorkloads` in
+  `plan.mjs` and the collector's workload list skip it, it is absent from `suite.json`
+  and `schedule.json`, and the benchmark workflow can neither plan nor collect it.
+  Suite 0.2.0 is unchanged.
+
 ### The arms
 
 | `cacheBackend` | What the warm arm does | Runner |
@@ -589,7 +605,7 @@ does not list is a `"routed": true` offering in the cohort config.
 ### Caveats
 
 - **One region, one workload, small n.** Slots run in one region on one workload
-  (`node-typescript`). A few slots show a direction, not a distribution; a view
+  (`node-typescript` or `node-deps`, never mixed in one view). A few slots show a direction, not a distribution; a view
   needs repeated slots across days before it claims more than "faster in k of n".
 - **A dispatch with an in-job edit stands in for a push.** The workflow is started
   by `workflow_dispatch` and applies the edit inside the job. A real push also pays

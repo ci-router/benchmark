@@ -21,7 +21,8 @@ export const COLD_CONTROLS = {
   'ci-router-snapshot-resume': 'image-stock',
 };
 export const DIRECT_COHORT = 'A1';
-export const WORKLOADS = ['node-typescript'];
+// node-deps is a re-push workload only: the same install as node-typescript with a short check instead of a build.
+export const WORKLOADS = ['node-typescript', 'node-deps'];
 export const MAX_ARM_ORDER = 20;
 
 export const ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;

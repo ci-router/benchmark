@@ -54,12 +54,13 @@ on:
         required: true
         type: string
       workload:
-        description: Workload (the edit exists for node-typescript only)
+        description: node-typescript (build and tests) or node-deps (install, then a short dependency check; re-push only)
         required: false
         default: node-typescript
         type: choice
         options:
           - node-typescript
+          - node-deps
       coldDisabledBy:
         description: Cold arm of a router-side mechanism only, the control that turns it off (see METHODOLOGY.md)
         required: false
@@ -74,7 +75,7 @@ jobs:
     # Paid jobs run only from main and only on the first attempt; a re-run would be a retry.
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ${{ fromJSON(inputs.runsOn) }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.workload == 'node-deps' && 10 || 30 }}
     # Read access to this repository's contents, for checkout alone, so a private copy can run.
     # Every other scope stays none and the credential is not persisted (see METHODOLOGY.md).
     permissions:

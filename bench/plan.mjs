@@ -7,7 +7,7 @@
 // Scheduled runs are separate: they read schedule.json, which enrolls only the
 // free public GitHub baseline. Manual dispatch keeps its explicit route/workload
 // selection and is never widened by the schedule.
-import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -147,10 +147,13 @@ export function assertScheduledFreeBaseline(routes, workloads, config) {
   return 0;
 }
 
-/** Names of the directories under workloads/ that are valid workload ids. */
+/**
+ * Names of the directories under workloads/ that are valid workload ids. A directory with a `repush-only`
+ * file belongs to the re-push scenario and is never a benchmark workload.
+ */
 export function listWorkloads(dir) {
   return readdirSync(dir)
-    .filter((name) => ID_RE.test(name) && statSync(join(dir, name)).isDirectory())
+    .filter((name) => ID_RE.test(name) && statSync(join(dir, name)).isDirectory() && !existsSync(join(dir, name, 'repush-only')))
     .sort();
 }
 

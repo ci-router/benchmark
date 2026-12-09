@@ -1,0 +1,36 @@
+{
+  "cohort": "A1",
+  "workload": "node-deps",
+  "repository": "ci-router/benchmark",
+  "ref": "main",
+  "workflow": "repush.yml",
+  "offerings": [
+    {
+      "route": "github-hosted-4vcpu",
+      "runsOn": "ubuntu-24.04",
+      "estimatedUsdPerRun": 0,
+      "arms": [{ "arm": "cold" }, { "arm": "warm", "backend": "github-actions-cache" }]
+    },
+    {
+      "route": "depot-ubuntu-4vcpu",
+      "runsOn": "depot-ubuntu-24.04-4",
+      "estimatedUsdPerRun": 0.12,
+      "arms": [{ "arm": "cold" }, { "arm": "warm", "backend": "depot-cache" }]
+    },
+    {
+      "route": "blacksmith-hosted-4vcpu",
+      "runsOn": "blacksmith-4vcpu-ubuntu-2404",
+      "estimatedUsdPerRun": 0.08,
+      "arms": [{ "arm": "cold" }, { "arm": "warm", "backend": "blacksmith-sticky-disk" }]
+    },
+    {
+      "route": "namespace-hosted-4vcpu",
+      "runsOn": "nscloud-ubuntu-24.04-amd64-4x16",
+      "estimatedUsdPerRun": 0.12,
+      "arms": [
+        { "arm": "cold" },
+        { "arm": "warm", "backend": "namespace-cache-volume", "runsOn": "nscloud-ubuntu-24.04-amd64-4x16-with-cache" }
+      ]
+    }
+  ]
+}

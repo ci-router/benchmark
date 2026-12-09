@@ -427,8 +427,10 @@ mechanisms. What is cached is the npm cache of `node-typescript` (as in the warm
 above); `node_modules` is installed fresh by `npm ci`. Actions are pinned by commit
 sha in the workflow; the workflow lists each version in a comment.
 
-Every cache-step arm uses one key shape, `repush-<slotId>-<backend>-<workload>`; a
-disk or volume uses the slot id in its key or its tag. Job names are the arm's
+Every `actions/cache` arm uses one key shape, `repush-<slotId>-<backend>-<workload>`,
+and a Blacksmith sticky disk uses the slot id in its key. A Namespace cache volume
+belongs to the repository, not to a key, so it can hold an earlier slot's data: its
+reuse is proven only by the marker the slot's own prime wrote. Job names are the arm's
 identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <editId> <route>`.
 
 ### Cold versus warm, verified
@@ -443,7 +445,8 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   key.
 - A warm arm proves it reused something. The prime leaves the slot id in the cached
   directory and the measured arm checks it: `markerMatch`. A cache step also records
-  `cache-hit`; every arm records `restoreBytes` (bytes on disk after the restore).
+  `cache-hit`; every arm with a cache step, disk or volume records `restoreBytes`
+  (bytes on disk after the restore).
   A cache miss does not fail the job, so the arm is measured and recorded as a
   fallback (below), unlike the warm mode above, where a miss fails the job.
 - The router's own proof comes from receipts that the router produced elsewhere. The

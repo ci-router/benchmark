@@ -471,3 +471,17 @@ test('rows from two cache backends are not one ranked entry', () => {
   assert.equal(e.ranked, false);
   assert.ok(e.reasons.some((x) => /cache backends/.test(x)));
 });
+
+test('re-push scenario rows never enter the cold or warm scores', () => {
+  const base = rows('r1', 'w1', { n: 20, work: 100 });
+  const repush = [
+    { ...base[0], scenario: 'repush', cohort: 'A1', slotId: 'a1-1', arm: 'cold', cacheMode: 'cold', workSeconds: 5000 },
+    { ...base[1], scenario: 'repush', cohort: 'A1', slotId: 'a1-1', arm: 'warm', cacheMode: 'warm', cacheBackend: 'github-actions-cache', workSeconds: 5000 },
+  ];
+  const opts = { suite: 's1', workloads: ['w1'], routes: [{ id: 'r1', vcpu: 4 }] };
+  const cold = score([...base, ...repush], { ...opts, cacheMode: 'cold' });
+  assert.equal(cold.routes.find((r) => r.route === 'r1').cells.w1.attempts, 20);
+  assert.equal(cold.routes.find((r) => r.route === 'r1').cells.w1.duration.p50, 100);
+  const warm = score([...base, ...repush], { ...opts, cacheMode: 'warm' });
+  assert.equal(warm.routes.find((r) => r.route === 'r1')?.cells.w1.attempts ?? 0, 0);
+});

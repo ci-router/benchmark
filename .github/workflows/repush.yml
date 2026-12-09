@@ -1,0 +1,184 @@
+name: repush
+
+# The re-push scenario: one slot is a prime (not scored) and then, in the same
+# minute window, the same one-line edit built by a cold arm (no cache step) and by
+# one or more warm arms. Manual dispatch only, from the default branch, and only by
+# bench/repush-slot.mjs for paid routes. No schedule, no pull_request trigger: a
+# scheduled run stays cold-only in benchmark.yml.
+run-name: repush ${{ inputs.phase }} ${{ inputs.cohort }} ${{ inputs.slotId }} ${{ inputs.arm }} ${{ inputs.armOrder }} ${{ inputs.backend || 'none' }} ${{ inputs.editId }} ${{ inputs.route }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: 'prime (fills the warm mechanism, not scored) or measure'
+        required: true
+        type: choice
+        options:
+          - prime
+          - measure
+      route:
+        description: Route id the label belongs to (routes.json, or a routed offering)
+        required: true
+        type: string
+      runsOn:
+        description: 'runs-on as JSON, for example "ubuntu-24.04" or ["self-hosted","x64"]'
+        required: true
+        type: string
+      arm:
+        description: cold (no cache step) or warm
+        required: true
+        type: choice
+        options:
+          - cold
+          - warm
+      backend:
+        description: Warm mechanism id (empty for a cold arm)
+        required: false
+        default: ''
+        type: string
+      slotId:
+        description: One cycle on one provider, size and workload; also the cache key
+        required: true
+        type: string
+      editId:
+        description: The one-line edit, identical in every arm of the slot
+        required: true
+        type: string
+      armOrder:
+        description: Execution order inside the slot (integer 1 to 20)
+        required: true
+        type: string
+      cohort:
+        description: Cohort id such as A1
+        required: true
+        type: string
+      workload:
+        description: Workload (the edit exists for node-typescript only)
+        required: false
+        default: node-typescript
+        type: choice
+        options:
+          - node-typescript
+      coldDisabledBy:
+        description: Cold arm of a router-side mechanism only, the control that turns it off (see METHODOLOGY.md)
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+jobs:
+  repush:
+    name: repush ${{ inputs.phase }} ${{ inputs.cohort }} ${{ inputs.slotId }} ${{ inputs.arm }} ${{ inputs.armOrder }} ${{ inputs.backend || 'none' }} ${{ inputs.editId }} ${{ inputs.route }}
+    # Paid jobs run only from main and only on the first attempt; a re-run would be a retry.
+    if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    runs-on: ${{ fromJSON(inputs.runsOn) }}
+    timeout-minutes: 30
+    # Read access to this repository's contents, for checkout alone, so a private copy can run.
+    # Every other scope stays none and the credential is not persisted (see METHODOLOGY.md).
+    permissions:
+      contents: read
+    env:
+      PHASE: ${{ inputs.phase }}
+      COHORT: ${{ inputs.cohort }}
+      SLOT_ID: ${{ inputs.slotId }}
+      ARM: ${{ inputs.arm }}
+      ARM_ORDER: ${{ inputs.armOrder }}
+      BACKEND: ${{ inputs.backend }}
+      EDIT_ID: ${{ inputs.editId }}
+      ROUTE: ${{ inputs.route }}
+      WORKLOAD: ${{ inputs.workload }}
+      COLD_DISABLED_BY: ${{ inputs.coldDisabledBy }}
+      REPUSH_OUT: repush-out
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: validate
+        run: bash bench/repush-record.sh validate
+      - name: fingerprint
+        if: ${{ inputs.phase == 'measure' }}
+        run: |
+          mkdir -p "$REPUSH_OUT"
+          bash bench/fingerprint.sh > "$REPUSH_OUT/fingerprint.json"
+      - name: cache paths
+        if: ${{ inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache","blacksmith-sticky-disk","namespace-cache-volume"]'), inputs.backend) }}
+        id: paths
+        run: |
+          mkdir -p "${BENCH_DIR:-$HOME/bench}"
+          bash bench/cache-paths.sh "$WORKLOAD"
+          first=$(GITHUB_OUTPUT='' bash bench/cache-paths.sh "$WORKLOAD" | head -n 1)
+          echo "first=$first" >> "$GITHUB_OUTPUT"
+      # Everything below that touches a cache is gated on the warm arm: a cold arm has no cache step.
+      - name: mark restore start
+        if: ${{ inputs.phase == 'measure' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache","blacksmith-sticky-disk","namespace-cache-volume"]'), inputs.backend) }}
+        run: bash bench/repush-timing.sh mark start restore
+      # A provider feature that is a step. Blacksmith mounts a disk snapshot, Namespace a cache volume
+      # (the label carries -with-cache). Their commit happens in the post step.
+      - name: mount sticky disk
+        if: ${{ inputs.arm == 'warm' && inputs.backend == 'blacksmith-sticky-disk' }}
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c # v1.8.0
+        with:
+          key: repush-${{ inputs.slotId }}-${{ inputs.workload }}
+          path: ${{ steps.paths.outputs.first }}
+      - name: mount cache volume
+        if: ${{ inputs.arm == 'warm' && inputs.backend == 'namespace-cache-volume' }}
+        id: volume
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          path: ${{ steps.paths.outputs.paths }}
+      # The same actions/cache step on GitHub, on Depot (transparent) and on a ci-router route
+      # (transparent, the router answers the cache protocol). A miss does not fail the job: the
+      # arm runs and is recorded as a fallback.
+      - name: restore cache
+        if: ${{ inputs.phase == 'measure' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache"]'), inputs.backend) }}
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.paths }}
+          key: repush-${{ inputs.slotId }}-${{ inputs.backend }}-${{ inputs.workload }}
+          fail-on-cache-miss: false
+      - name: mark restore end
+        if: ${{ inputs.phase == 'measure' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache","blacksmith-sticky-disk","namespace-cache-volume"]'), inputs.backend) }}
+        run: bash bench/repush-timing.sh mark end restore
+      - name: probe cache
+        if: ${{ inputs.phase == 'measure' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache","blacksmith-sticky-disk","namespace-cache-volume"]'), inputs.backend) }}
+        run: bash bench/repush-record.sh probe
+      - name: prime setup
+        if: ${{ inputs.phase == 'prime' }}
+        run: bash "workloads/${WORKLOAD}/setup.sh"
+      - name: prime marker
+        if: ${{ inputs.phase == 'prime' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache","blacksmith-sticky-disk","namespace-cache-volume"]'), inputs.backend) }}
+        run: bash bench/repush-record.sh marker-write
+      - name: save cache
+        if: ${{ inputs.phase == 'prime' && inputs.arm == 'warm' && contains(fromJSON('["ci-router-geo-cache","github-actions-cache","depot-cache"]'), inputs.backend) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.paths }}
+          key: repush-${{ inputs.slotId }}-${{ inputs.backend }}-${{ inputs.workload }}
+      - name: setup
+        if: ${{ inputs.phase == 'measure' }}
+        run: bash bench/repush-timing.sh run setup -- bash "workloads/${WORKLOAD}/setup.sh"
+      - name: edit
+        if: ${{ inputs.phase == 'measure' }}
+        run: bash bench/repush-timing.sh run edit -- bash "workloads/${WORKLOAD}/edit.sh" "$EDIT_ID"
+      - name: work
+        if: ${{ inputs.phase == 'measure' }}
+        run: bash bench/repush-timing.sh run work -- bash "workloads/${WORKLOAD}/work.sh"
+      - name: record
+        if: ${{ inputs.phase == 'measure' && !cancelled() }}
+        env:
+          CACHE_HIT: ${{ steps.restore.outputs.cache-hit || steps.volume.outputs.cache-hit }}
+        run: bash bench/repush-record.sh finish
+      - name: upload record
+        if: ${{ inputs.phase == 'measure' && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repush-${{ inputs.slotId }}-${{ inputs.arm }}-${{ inputs.armOrder }}
+          path: |
+            repush-out/repush.json
+            repush-out/fingerprint.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { armOrderFor, checkCaps, defaultSlotId, dispatchBody, parseCohortConfig, planSlot, runSlot } from './repush-slot.mjs';
+import { jobName } from './repush-shared.mjs';
+
+const script = join(dirname(fileURLToPath(import.meta.url)), 'repush-slot.mjs');
+
+const routes = [
+  { id: 'github-hosted-4vcpu', enabled: true, runsOn: 'ubuntu-24.04' },
+  { id: 'namespace-hosted-4vcpu', enabled: true, runsOn: 'nscloud-ubuntu-24.04-amd64-4x16' },
+  { id: 'boat-2vcpu', enabled: false, runsOn: 'boat-small' },
+];
+
+const config = () => ({
+  cohort: 'A1',
+  workload: 'node-typescript',
+  repository: 'ci-router/benchmark',
+  ref: 'main',
+  workflow: 'repush.yml',
+  offerings: [
+    { route: 'github-hosted-4vcpu', runsOn: 'ubuntu-24.04', estimatedUsdPerRun: 0.05, arms: [{ arm: 'cold' }, { arm: 'warm', backend: 'github-actions-cache' }] },
+    {
+      route: 'namespace-hosted-4vcpu',
+      runsOn: 'nscloud-ubuntu-24.04-amd64-4x16',
+      estimatedUsdPerRun: 0.1,
+      arms: [{ arm: 'cold' }, { arm: 'warm', backend: 'namespace-cache-volume', runsOn: 'nscloud-ubuntu-24.04-amd64-4x16-with-cache' }],
+    },
+  ],
+});
+
+const plan = (extra = {}, offering = 'github-hosted-4vcpu', cfg = config()) =>
+  planSlot(parseCohortConfig(cfg), { offering, slotIndex: 0, slotId: 'a1-202612091031-3f9a', editId: 'edit-1', routes, ...extra });
+
+test('armOrderFor puts the cold arm first on even slots and reverses on odd slots (ABBA)', () => {
+  const arms = [{ arm: 'cold' }, { arm: 'warm', backend: 'depot-cache' }];
+  assert.deepEqual(armOrderFor(arms, 0).map((a) => [a.arm, a.armOrder]), [['cold', 1], ['warm', 2]]);
+  assert.deepEqual(armOrderFor(arms, 1).map((a) => [a.arm, a.armOrder]), [['warm', 1], ['cold', 2]]);
+  assert.deepEqual(armOrderFor(arms, 2).map((a) => [a.arm, a.armOrder]), [['cold', 1], ['warm', 2]]);
+  const three = [...arms, { arm: 'warm', backend: 'github-actions-cache' }];
+  assert.deepEqual(armOrderFor(three, 1).map((a) => a.backend ?? 'cold'), ['github-actions-cache', 'depot-cache', 'cold']);
+  assert.throws(() => armOrderFor(arms, -1), /slotIndex/);
+  assert.throws(() => armOrderFor(arms, 1.5), /slotIndex/);
+});
+
+test('planSlot builds one prime per warm arm and the measured arms in the alternated order', () => {
+  const even = plan();
+  assert.equal(even.slotId, 'a1-202612091031-3f9a');
+  assert.deepEqual(even.arms.map((a) => [a.arm, a.armOrder, a.backend]), [['cold', 1, null], ['warm', 2, 'github-actions-cache']]);
+  assert.deepEqual(even.primes.map((p) => [p.arm, p.armOrder, p.backend]), [['warm', 2, 'github-actions-cache']]);
+  assert.deepEqual(even.primes[0].inputs.phase, 'prime');
+  const odd = plan({ slotIndex: 1 });
+  assert.deepEqual(odd.arms.map((a) => [a.arm, a.armOrder]), [['warm', 1], ['cold', 2]]);
+  // 2 measured arms + 1 prime, each estimated at 0.05
+  assert.equal(even.estimatedUsd, 0.15);
+});
+
+test('every arm of a slot carries the same slotId, editId, cohort, workload and route', () => {
+  const p = plan();
+  for (const a of [...p.primes, ...p.arms]) {
+    assert.equal(a.inputs.slotId, 'a1-202612091031-3f9a');
+    assert.equal(a.inputs.editId, 'edit-1');
+    assert.equal(a.inputs.cohort, 'A1');
+    assert.equal(a.inputs.workload, 'node-typescript');
+    assert.equal(a.inputs.route, 'github-hosted-4vcpu');
+    for (const v of Object.values(a.inputs)) assert.equal(typeof v, 'string');
+  }
+  assert.equal(p.arms[0].inputs.backend, '');
+  assert.equal(p.arms[1].inputs.backend, 'github-actions-cache');
+  assert.equal(p.arms[0].inputs.runsOn, '"ubuntu-24.04"');
+});
+
+test('an arm may override the label (a Namespace cache volume is a label), the cold arm keeps the plain one', () => {
+  const p = plan({}, 'namespace-hosted-4vcpu');
+  assert.equal(p.arms[0].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16"');
+  assert.equal(p.arms[1].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16-with-cache"');
+  assert.equal(p.primes[0].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16-with-cache"');
+});
+
+test('dispatchBody carries the ref and the string inputs, and the run name matches the shared job name', () => {
+  const p = plan();
+  const body = dispatchBody(p, p.arms[1]);
+  assert.equal(body.ref, 'main');
+  assert.deepEqual(Object.keys(body.inputs).sort(), ['arm', 'armOrder', 'backend', 'cohort', 'editId', 'phase', 'route', 'runsOn', 'slotId', 'workload']);
+  assert.equal(p.arms[1].runName, jobName({ phase: 'measure', cohort: 'A1', slotId: p.slotId, arm: 'warm', armOrder: 2, backend: 'github-actions-cache', editId: 'edit-1', route: 'github-hosted-4vcpu' }));
+});
+
+test('parseCohortConfig and planSlot refuse bad configurations', () => {
+  const bad = (mutate, re, offering) => {
+    const cfg = config();
+    mutate(cfg);
+    assert.throws(() => planSlot(parseCohortConfig(cfg), { offering: offering ?? 'github-hosted-4vcpu', slotIndex: 0, slotId: 'a1-1', editId: 'e-1', routes }), re);
+  };
+  bad((c) => { c.cohort = 'a1'; }, /cohort/);
+  bad((c) => { c.workload = 'rust-analyzer'; }, /workload/);
+  bad((c) => { c.ref = 'feature'; }, /ref/);
+  bad((c) => { c.offerings = []; }, /offerings/);
+  bad((c) => { c.offerings[0].arms = [{ arm: 'warm', backend: 'depot-cache' }]; }, /exactly one cold arm/);
+  bad((c) => { c.offerings[0].arms = [{ arm: 'cold' }]; }, /warm arm/);
+  bad((c) => { c.offerings[0].arms = [{ arm: 'cold' }, { arm: 'cold' }, { arm: 'warm', backend: 'depot-cache' }]; }, /exactly one cold arm/);
+  bad((c) => { c.offerings[0].arms[0].backend = 'depot-cache'; }, /cold arm/);
+  bad((c) => { c.offerings[0].arms[1].backend = undefined; }, /backend/);
+  bad((c) => { c.offerings[0].arms[1].backend = 'made-up'; }, /backend/);
+  bad((c) => { c.offerings[0].arms.push({ arm: 'warm', backend: 'github-actions-cache' }); }, /duplicate/);
+  bad((c) => { c.offerings[0].estimatedUsdPerRun = undefined; }, /estimatedUsdPerRun/);
+  bad((c) => { c.offerings[0].estimatedUsdPerRun = -1; }, /estimatedUsdPerRun/);
+  bad((c) => { c.offerings[0].runsOn = 'ubuntu 24.04; rm -rf /'; }, /runsOn/);
+  bad((c) => { c.offerings[0].route = 'unknown-route'; }, /not in routes\.json/, 'unknown-route');
+  bad(() => {}, /not enabled/, 'boat-2vcpu');
+  bad(() => {}, /no offering/, 'nope');
+});
+
+test('a direct provider feature is refused outside cohort A1', () => {
+  const cfg = config();
+  cfg.cohort = 'B1';
+  assert.throws(() => planSlot(parseCohortConfig(cfg), { offering: 'github-hosted-4vcpu', slotIndex: 0, slotId: 'b1-1', editId: 'e-1', routes }), /A1/);
+});
+
+test('a routed offering may name a route that routes.json does not list', () => {
+  const cfg = config();
+  cfg.offerings[0] = { route: 'ci-router-aws-ec2-4vcpu', routed: true, runsOn: 'ci-router-4vcpu', estimatedUsdPerRun: 0.04, arms: [{ arm: 'cold' }, { arm: 'warm', backend: 'ci-router-geo-cache' }] };
+  const p = planSlot(parseCohortConfig(cfg), { offering: 'ci-router-aws-ec2-4vcpu', slotIndex: 0, slotId: 'a1-1', editId: 'e-1', routes });
+  assert.equal(p.arms[1].backend, 'ci-router-geo-cache');
+});
+
+test('checkCaps refuses above the arm cap and above the USD cap, and demands both parameters', () => {
+  const p = plan(); // 2 arms, 3 runs, 0.15 USD
+  assert.doesNotThrow(() => checkCaps(p, { maxArms: 2, maxUsd: 0.15 }));
+  assert.throws(() => checkCaps(p, { maxArms: 1, maxUsd: 10 }), /arm cap/);
+  assert.throws(() => checkCaps(p, { maxArms: 10, maxUsd: 0.14 }), /usd cap/i);
+  for (const bad of [undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, '3']) {
+    assert.throws(() => checkCaps(p, { maxArms: bad, maxUsd: 1 }), /maxArms/, String(bad));
+    assert.throws(() => checkCaps(p, { maxArms: 3, maxUsd: bad }), /maxUsd/, String(bad));
+  }
+  assert.throws(() => checkCaps(p, { maxArms: 2.5, maxUsd: 1 }), /maxArms/);
+});
+
+test('defaultSlotId is lowercase, unique per call and within the id limits', () => {
+  const a = defaultSlotId('A1', new Date('2026-12-09T10:31:00Z'), () => 'ab12');
+  assert.equal(a, 'a1-202612091031-ab12');
+  assert.notEqual(defaultSlotId('A1', new Date(), undefined), defaultSlotId('A1', new Date(), undefined));
+});
+
+// ---- runSlot against a fake GitHub
+
+function fakeGitHub({ conclusion = () => 'success', hide = () => false } = {}) {
+  const calls = [];
+  const runs = [];
+  let next = 9000;
+  const fetchFn = async (url, init = {}) => {
+    const u = new URL(url);
+    const method = init.method ?? 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ method, path: u.pathname, search: u.search, body, auth: init.headers?.Authorization });
+    const json = (status, data) => ({ ok: status < 300, status, json: async () => data });
+    if (method === 'POST' && u.pathname === '/repos/ci-router/benchmark/actions/workflows/repush.yml/dispatches') {
+      const i = body.inputs;
+      runs.push({
+        id: next++,
+        display_title: jobName({ phase: i.phase, cohort: i.cohort, slotId: i.slotId, arm: i.arm, armOrder: Number(i.armOrder), backend: i.backend || null, editId: i.editId, route: i.route }),
+        phase: i.phase,
+        arm: i.arm,
+        polls: 0,
+      });
+      return { ok: true, status: 204, json: async () => ({}) };
+    }
+    if (method === 'GET' && u.pathname === '/repos/ci-router/benchmark/actions/workflows/repush.yml/runs') {
+      return json(200, { workflow_runs: runs.filter((r) => !hide(r)).map((r) => ({ id: r.id, display_title: r.display_title, event: 'workflow_dispatch', head_branch: 'main', status: 'queued' })) });
+    }
+    const m = /^\/repos\/ci-router\/benchmark\/actions\/runs\/(\d+)$/.exec(u.pathname);
+    if (method === 'GET' && m) {
+      const r = runs.find((x) => x.id === Number(m[1]));
+      r.polls += 1;
+      return json(200, { id: r.id, status: r.polls < 2 ? 'in_progress' : 'completed', conclusion: r.polls < 2 ? null : conclusion(r) });
+    }
+    return json(404, {});
+  };
+  return { fetchFn, calls, runs };
+}
+
+const deps = (gh) => ({ fetchFn: gh.fetchFn, sleep: async () => {}, now: () => 1_000_000, pollMs: 1, timeoutMs: 60_000 });
+const ctx = { apiUrl: 'https://api.github.com', token: 'tok-not-printed', repo: 'ci-router/benchmark', ref: 'main', workflow: 'repush.yml' };
+const posts = (gh) => gh.calls.filter((c) => c.method === 'POST').map((c) => `${c.body.inputs.phase}:${c.body.inputs.arm}:${c.body.inputs.armOrder}`);
+
+test('runSlot primes first, dispatches the arms in the alternated order, waits and returns the run ids', async () => {
+  const gh = fakeGitHub();
+  const out = await runSlot(plan({ slotIndex: 1 }), ctx, deps(gh));
+  assert.deepEqual(posts(gh), ['prime:warm:1', 'measure:warm:1', 'measure:cold:2']);
+  assert.deepEqual(out.runs.map((r) => [r.phase, r.arm, r.armOrder, r.runId, r.conclusion]), [
+    ['prime', 'warm', 1, 9000, 'success'],
+    ['measure', 'warm', 1, 9001, 'success'],
+    ['measure', 'cold', 2, 9002, 'success'],
+  ]);
+  assert.equal(out.slotId, 'a1-202612091031-3f9a');
+  assert.ok(gh.calls.every((c) => c.auth === 'Bearer tok-not-printed'));
+});
+
+test('runSlot does not dispatch a measured arm until every prime has succeeded', async () => {
+  const gh = fakeGitHub();
+  await runSlot(plan(), ctx, deps(gh));
+  const firstMeasure = gh.calls.findIndex((c) => c.method === 'POST' && c.body.inputs.phase === 'measure');
+  const primeDone = gh.calls.findIndex((c, i) => i > 0 && c.method === 'GET' && c.path === '/repos/ci-router/benchmark/actions/runs/9000' && gh.calls.slice(0, i + 1).filter((x) => x.path.endsWith('/runs/9000')).length >= 2);
+  assert.ok(primeDone !== -1 && primeDone < firstMeasure, `${primeDone} < ${firstMeasure}`);
+});
+
+test('a failed prime stops the slot before any measured arm is dispatched', async () => {
+  const gh = fakeGitHub({ conclusion: (r) => (r.phase === 'prime' ? 'failure' : 'success') });
+  await assert.rejects(() => runSlot(plan(), ctx, deps(gh)), /prime.*failure/);
+  assert.deepEqual(posts(gh), ['prime:warm:2']);
+});
+
+test('a failed measured arm is returned, never dropped, and the others still finish', async () => {
+  const gh = fakeGitHub({ conclusion: (r) => (r.arm === 'warm' && r.phase === 'measure' ? 'failure' : 'success') });
+  const out = await runSlot(plan(), ctx, deps(gh));
+  assert.deepEqual(out.runs.filter((r) => r.phase === 'measure').map((r) => [r.arm, r.conclusion]), [['cold', 'success'], ['warm', 'failure']]);
+});
+
+test('runSlot gives up, naming the arm, when GitHub never shows the dispatched run', async () => {
+  const gh = fakeGitHub({ hide: () => true });
+  let t = 0;
+  const d = { ...deps(gh), now: () => (t += 20_000), timeoutMs: 60_000 };
+  await assert.rejects(() => runSlot(plan(), ctx, d), /could not find the run/);
+});
+
+test('runSlot warns when the arms were not submitted within one minute', async () => {
+  const gh = fakeGitHub();
+  let t = 0;
+  const d = { ...deps(gh), now: () => (t += 40_000) };
+  const out = await runSlot(plan(), ctx, d);
+  assert.ok(out.windowSeconds > 60);
+  assert.ok(out.warnings.some((w) => /one minute/.test(w)));
+});
+
+// ---- the CLI
+
+function cli(args, env = {}, cwd) {
+  return spawnSync(process.execPath, [script, ...args], { cwd, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+}
+
+function workdir() {
+  const dir = mkdtempSync(join(tmpdir(), 'repush-slot-'));
+  const cfg = join(dir, 'cohort.json');
+  writeFileSync(cfg, JSON.stringify(config()));
+  const cwd = mkdtempSync(join(tmpdir(), 'repush-cwd-'));
+  return { cfg, cwd, dir };
+}
+
+test('--dry-run prints the plan, needs no token, touches no network and writes nothing', () => {
+  const { cfg, cwd } = workdir();
+  const r = cli(['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '1', '--slot-id', 'a1-1', '--edit-id', 'e-1', '--max-arms', '5', '--max-usd', '5', '--dry-run'], { GITHUB_API_URL: 'https://api.invalid' }, cwd);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /dry run/i);
+  assert.match(r.stdout, /prime warm github-actions-cache/);
+  assert.match(r.stdout, /measure 1 warm github-actions-cache/);
+  assert.match(r.stdout, /measure 2 cold/);
+  assert.match(r.stdout, /estimated 0\.15 USD/);
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
+test('--dry-run still refuses above a cap, so the preview matches what a live run would do', () => {
+  const { cfg, cwd } = workdir();
+  const r = cli(['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '0', '--max-arms', '1', '--max-usd', '5', '--dry-run'], {}, cwd);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /arm cap/);
+  const usd = cli(['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '0', '--max-arms', '5', '--max-usd', '0.01', '--dry-run'], {}, cwd);
+  assert.notEqual(usd.status, 0);
+  assert.match(usd.stderr, /usd cap/i);
+});
+
+test('the caps are mandatory parameters', () => {
+  const { cfg, cwd } = workdir();
+  const r = cli(['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '0', '--dry-run'], {}, cwd);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /--max-arms/);
+});
+
+test('a live run without a token stops, and a token is never printed', () => {
+  const { cfg, cwd } = workdir();
+  const args = ['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '0', '--max-arms', '5', '--max-usd', '5'];
+  const none = cli(args, {}, cwd);
+  assert.notEqual(none.status, 0);
+  assert.match(none.stderr, /GITHUB_TOKEN/);
+  const token = 'ghp_SECRETSECRETSECRETSECRET1234567890';
+  const r = cli(args, { GITHUB_TOKEN: token, GITHUB_API_URL: 'https://127.0.0.1:1' }, cwd);
+  assert.notEqual(r.status, 0);
+  assert.ok(!r.stdout.includes(token) && !r.stderr.includes(token));
+  assert.deepEqual(readdirSync(cwd), []);
+});

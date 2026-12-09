@@ -288,3 +288,22 @@ test('a live run without a token stops, and a token is never printed', () => {
   assert.ok(!r.stdout.includes(token) && !r.stderr.includes(token));
   assert.deepEqual(readdirSync(cwd), []);
 });
+
+test('every cohort config in bench/repush-cohorts parses and plans against routes.json', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const { readRoutes } = await import('./plan.mjs');
+  const dir = join(dirname(script), 'repush-cohorts');
+  const live = readRoutes(join(dirname(script), '..', 'routes.json'));
+  const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
+  assert.ok(files.length >= 1);
+  for (const f of files) {
+    const cfg = parseCohortConfig(JSON.parse(readFileSync(join(dir, f), 'utf8')));
+    for (const o of cfg.offerings) {
+      for (const slotIndex of [0, 1]) {
+        const p = planSlot(cfg, { offering: o.route, slotIndex, routes: live });
+        assert.ok(p.arms.length >= 2, `${f} ${o.route}`);
+        assert.doesNotThrow(() => checkCaps(p, { maxArms: 10, maxUsd: 100 }));
+      }
+    }
+  }
+});

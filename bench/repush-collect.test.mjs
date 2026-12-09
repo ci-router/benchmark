@@ -19,6 +19,7 @@ function job(id, extra = {}, steps) {
   const cold = i.arm === 'cold';
   return {
     id: id * 10,
+    run_id: id,
     name: jobName(i),
     status: 'completed',
     conclusion: 'success',
@@ -407,10 +408,6 @@ test('rows are sorted by slot and arm order', () => {
 
 // ---- the CLI
 
-function fakeApi() {
-  return null;
-}
-
 test('the CLI refuses without a token and without runs, and never prints the token', () => {
   const env = { PATH: process.env.PATH, GITHUB_API_URL: 'https://127.0.0.1:1' };
   const noRuns = spawnSync(process.execPath, [script, '--artifacts', '/tmp', '--out', mkdtempSync(join(tmpdir(), 'o-'))], { env: { ...env, GITHUB_TOKEN: 't' }, encoding: 'utf8' });
@@ -425,7 +422,6 @@ test('the CLI refuses without a token and without runs, and never prints the tok
   assert.notEqual(r.status, 0);
   assert.ok(!r.stdout.includes(token) && !r.stderr.includes(token));
   assert.deepEqual(readdirSync(out), []);
-  fakeApi();
 });
 
 test('the CLI rejects malformed run ids and unknown visibility', () => {

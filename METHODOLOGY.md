@@ -382,8 +382,8 @@ cell whose coefficient of variation is above 15% is flagged as unstable.
 
 Cold results say nothing about what a team feels on its second push. The re-push
 scenario measures that: the same one-line change, built once with a mechanism that
-reuses earlier work and once without it, at the same time, on the same provider and
-size. It is a separate view. It never changes a cold or a warm score: its rows carry
+reuses earlier work and once without it, in one slot, on the same provider and
+size (the two arms start together for a direct provider, one after the other for a routed one). It is a separate view. It never changes a cold or a warm score: its rows carry
 `"scenario": "repush"`, `score.mjs` ignores any row that has a `scenario`, and
 `schedule.json` and `benchmark.yml` are untouched, so scheduled runs stay cold-only.
 
@@ -394,17 +394,26 @@ One slot is one cycle on one provider, size and workload. In order:
 1. **Prime (not scored).** Each warm arm runs `setup.sh` with its mechanism
    attached (a cache step or a mounted disk or volume), writes a marker file with the
    slot id into the cached directory, and saves. A failed prime stops the slot.
-2. **Measured arms, submitted in the same minute window.** One cold arm and one or
-   more warm arms are dispatched back to back. Every arm runs `setup.sh`, then the
+2. **Measured arms, submitted in the same minute window** (direct providers) **or one
+   at a time** (a routed offering). One cold arm and one or
+   more warm arms are dispatched back to back; a routed slot dispatches the next arm only
+   after the previous arm's run finished. Two queued jobs with the same labels can be handed
+   each other's runner (the receipt then says `rebound`), which moved a router-side arm's
+   per-VM cache setup to the wrong job in 3 of 10 staging slots of the first A1 screening, so the router never
+   has two arms of one slot in its queue together. The collector also raises
+   `arm-runner-rebound` when a router receipt says the arm ran on a runner booted for another job. Every arm runs `setup.sh`, then the
    same one-line edit (`edit.sh <editId>`, an appended comment line in
    `src/compiler/utilities.ts`, derived only from `editId`), then `work.sh`. The cold arm
    builds the same changed commit as the warm arm.
 3. **Order alternates (ABBA).** Even slots dispatch the cold arm first, odd slots the
    warm arm first. `armOrder` records the dispatch order; the collector flags a slot
-   whose jobs started in another order. The driver enforces the one-minute window: it
-   dispatches no further arm once a minute has passed since the first arm was sent, and
-   fails the slot (printing the run ids already dispatched) instead of warning, so a slot
-   that was not submitted together does not reach the collector looking valid.
+   whose jobs started in another order. For a direct provider the driver enforces the
+   one-minute window: it dispatches no further arm once a minute has passed since the
+   first arm was sent, and fails the slot (printing the run ids already dispatched)
+   instead of warning, so a slot that was not submitted together does not reach the
+   collector looking valid. A routed slot has no window: the second arm starts after the
+   first has finished, so the arms are separated by the first arm's whole run and the
+   alternation of the order is the only control for drift between them.
 4. **Delta.** Each warm arm is compared with the cold arm of the same slot, never with a
    pooled cold median.
 
@@ -471,7 +480,7 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   prove the mechanism is off. The cohort config gives the cold arm a documented
   `coldDisabledBy` control (`volumes-repo-unlisted`, `fork-flag-off`, `pool-flag-off`,
   `image-stock`, one per mechanism) and a `runsOn` of its own, so that the control can
-  differ between the two arms of a slot that run at the same time. The driver refuses
+  differ between the two arms of a slot. The driver refuses
   a router-side warm arm without both. The workflow passes the control to the job,
   which records it in its artifact; the collector lists each slot's control in
   `controls` of `repush-checks.json`. The control alone is only a claim about how
@@ -622,9 +631,9 @@ does not list is a `"routed": true` offering in the cohort config.
   are lower until enough data is distributed; Blacksmith commits a sticky disk after
   a successful job. A first miss is a fallback, kept and counted.
 - **The cold and warm labels differ on Namespace** (`-with-cache` selects a cache
-  volume); the machine shape is the same. Arms of one slot run at the same time, so
+  volume); the machine shape is the same. Arms of one direct-provider slot run at the same time, so
   they may share a provider's capacity; the alternation of the order addresses
-  position effects only.
+  position effects only. The arms of a routed slot run one after the other.
 - **Third-party actions.** The re-push workflow uses `useblacksmith/stickydisk` and
   `namespacelabs/nscloud-cache-action`, pinned by commit sha, only in the arm that
   measures that provider's own feature. The job has no secrets.

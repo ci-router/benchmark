@@ -196,6 +196,7 @@ export function planSlot(config, { offering: routeId, slotIndex, slotId, editId,
     ref: config.ref,
     workflow: config.workflow,
     slotIndex,
+    sequential: offering.routed === true,
     primes,
     arms,
     estimatedMicroUsd: (arms.length + primes.length) * offering.estimatedMicroUsdPerRun,
@@ -342,6 +343,18 @@ export async function runSlot(plan, ctx, deps = {}) {
     };
     throw err;
   };
+  if (plan.sequential) {
+    // Two queued jobs with the same labels can be handed each other's runner (the receipt says `rebound`), which moves a
+    // router-side arm's per-VM cache setup to the wrong job. A routed slot therefore has one job in the queue at a time.
+    for (const arm of plan.arms) {
+      const sent = await dispatch(arm);
+      sentArms.push(sent);
+      const runId = await locate(sent);
+      runs.push(summary(sent, runId, await finish(runId, sent.runName)));
+    }
+    const windowSeconds = (now() - sentArms[0].sentAt) / 1000;
+    return { slotId: plan.slotId, cohort: plan.cohort, runs, windowSeconds, sequential: true };
+  }
   for (const arm of plan.arms) {
     if (sentArms.length > 0 && now() - sentArms[0].sentAt > WINDOW_SECONDS * 1000) await outOfWindow('the window passed before the next arm', false);
     sentArms.push(await dispatch(arm));

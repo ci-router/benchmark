@@ -431,3 +431,51 @@ test('the CLI rejects malformed run ids and unknown visibility', () => {
     assert.notEqual(r.status, 0, args.join(' '));
   }
 });
+
+// ---- end to end
+
+test('the artifact the in-job scripts write is the artifact the collector reads', () => {
+  const record = join(dirname(script), 'repush-record.sh');
+  const out = mkdtempSync(join(tmpdir(), 'e2e-'));
+  writeFileSync(join(out, 'probe.json'), '{"restoreBytes":4096,"markerMatch":true}\n');
+  const env = { PATH: process.env.PATH, PHASE: 'measure', COHORT: 'A1', SLOT_ID: 'a1-1', ARM: 'warm', ARM_ORDER: '2', BACKEND: 'blacksmith-sticky-disk', EDIT_ID: 'edit-1', ROUTE: 'blacksmith-hosted-4vcpu', WORKLOAD: 'node-typescript', REPUSH_OUT: out, CACHE_HIT: '' };
+  assert.equal(spawnSync('bash', [record, 'finish'], { env, encoding: 'utf8' }).status, 0);
+  const a = readRepushArtifact(join(out, 'repush.json'));
+  assert.ok(a);
+  assert.equal(a.backend, 'blacksmith-sticky-disk');
+  assert.deepEqual(a.cache, { hit: null, restoreBytes: 4096, markerMatch: true });
+  assert.equal(a.cacheKey, 'repush-a1-1-blacksmith-sticky-disk-node-typescript');
+});
+
+test('main collects runs through the API, reads artifacts from disk, and writes one file per slot plus the checks', async () => {
+  const { main } = await import('./repush-collect.mjs');
+  const arts = mkdtempSync(join(tmpdir(), 'arts-'));
+  const out = mkdtempSync(join(tmpdir(), 'out-'));
+  const coldId = { arm: 'cold', armOrder: 1, backend: null };
+  const dirOf = (runId, i) => join(arts, String(runId), `repush-a1-1-${i.arm}-${i.armOrder}`);
+  mkdirSync(dirOf(100, { arm: 'cold', armOrder: 1 }), { recursive: true });
+  mkdirSync(dirOf(101, { arm: 'warm', armOrder: 2 }), { recursive: true });
+  writeFileSync(join(dirOf(100, { arm: 'cold', armOrder: 1 }), 'repush.json'), JSON.stringify(artifactFor({ arm: 'cold', armOrder: 1, backend: null, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null } })));
+  writeFileSync(join(dirOf(101, { arm: 'warm', armOrder: 2 }), 'repush.json'), JSON.stringify(artifactFor()));
+  const receipts = join(arts, 'receipts.json');
+  writeFileSync(receipts, JSON.stringify({ receipts: [{ runId: 101, cache: { upgraded: true, restoreBytes: 1 } }] }));
+  const fixtures = { 100: run(100, { identity: coldId }), 101: run(101) };
+  const seen = [];
+  const fetchFn = async (url) => {
+    seen.push(url);
+    const u = new URL(url);
+    const m = /\/actions\/runs\/(\d+)(\/attempts\/1\/jobs)?$/.exec(u.pathname);
+    const f = fixtures[m[1]];
+    return { ok: true, status: 200, json: async () => (m[2] ? { total_count: f.jobs.length, jobs: f.jobs } : f.run) };
+  };
+  await main(['--runs', '100,101', '--artifacts', arts, '--out', out, '--receipts', receipts], { GITHUB_TOKEN: 'tok', GITHUB_API_URL: 'https://api.github.com' }, { fetchFn });
+  const dir = join(out, 'repush', '0.2.0');
+  assert.deepEqual(readdirSync(dir).sort(), ['a1-1.jsonl', 'checks.json']);
+  const rows = readFileSync(join(dir, 'a1-1.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((r) => [r.arm, r.armOrder, r.reuse.status]), [['cold', 1, 'unproven'], ['warm', 2, 'proven']]);
+  const checks = JSON.parse(readFileSync(join(dir, 'checks.json'), 'utf8'));
+  assert.deepEqual(checks.checks, []);
+  assert.deepEqual(checks.runs, [100, 101]);
+  assert.ok(seen.every((u) => u.startsWith('https://api.github.com/repos/ci-router/benchmark/')));
+  assert.ok(!JSON.stringify(checks).includes('tok'));
+});

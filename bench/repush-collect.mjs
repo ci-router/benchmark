@@ -390,7 +390,8 @@ async function fetchRun({ apiUrl, token: tok, repo }, runId, fetchFn = fetch) {
   return res.json();
 }
 
-export async function main(argv, env) {
+export async function main(argv, env, deps = {}) {
+  const fetchFn = deps.fetchFn ?? fetch;
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const runIds = parseRunIds(arg(argv, 'runs'));
   const visibility = arg(argv, 'visibility') ?? 'public';
@@ -409,8 +410,8 @@ export async function main(argv, env) {
   const api = { apiUrl, token: env.GITHUB_TOKEN, repo };
   const runs = [];
   for (const runId of runIds) {
-    const run = await fetchRun(api, runId);
-    const jobs = await fetchJobs({ ...api, runId, attempt: 1 });
+    const run = await fetchRun(api, runId, fetchFn);
+    const jobs = await fetchJobs({ ...api, runId, attempt: 1 }, fetchFn);
     runs.push({ run, jobs });
   }
   const { rows, checks } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });

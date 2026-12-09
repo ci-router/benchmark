@@ -155,6 +155,39 @@ test('the geo cache is proven only with a receipt that says the router upgraded 
   assert.deepEqual(deriveReuse({ ...base, artifact: null, receipt: { cache: { upgraded: true, restoreBytes: 777 } } }), { status: 'proven', evidence: ['cache.upgraded', 'restoreBytes>0'], reason: null });
 });
 
+test('the geo cache is proven by the shape of its own cache URL, no receipt needed', () => {
+  const base = { arm: 'warm', backend: 'ci-router-geo-cache', conclusion: 'success', receipt: null };
+  const art = (cache) => artifactFor({ backend: 'ci-router-geo-cache', cache: { hit: true, restoreBytes: 500, markerMatch: true, ours: true, ...cache } });
+  assert.deepEqual(deriveReuse({ ...base, artifact: art({}) }), { status: 'proven', evidence: ['cache.url', 'restoreBytes>0', 'marker.slot', 'cache.hit'], reason: null });
+  // a URL that is not ours means GitHub's cache served it, whatever else the arm saw
+  assert.deepEqual(deriveReuse({ ...base, artifact: art({ ours: false }) }), { status: 'fallback', evidence: [], reason: 'cache-not-ours' });
+  // not known is not proven
+  assert.deepEqual(deriveReuse({ ...base, artifact: art({ ours: null }) }), { status: 'unproven', evidence: [], reason: 'no-receipt' });
+  // a partial proof (ours, but no marker or no hit) is not a proof
+  assert.equal(deriveReuse({ ...base, artifact: art({ markerMatch: null }) }).status, 'unproven');
+  assert.equal(deriveReuse({ ...base, artifact: art({ hit: null }) }).status, 'unproven');
+  assert.equal(deriveReuse({ ...base, artifact: art({ restoreBytes: null }) }).status, 'unproven');
+  // a miss is still a fallback with its own reason
+  assert.equal(deriveReuse({ ...base, artifact: art({ hit: false, restoreBytes: 0, markerMatch: false }) }).reason, 'cache-miss');
+  // the receipt proof keeps working, alone or beside the URL proof
+  assert.equal(deriveReuse({ ...base, artifact: art({ ours: null }), receipt: { cache: { upgraded: true, restoreBytes: null } } }).status, 'proven');
+  assert.equal(deriveReuse({ ...base, artifact: art({}), receipt: { cache: { upgraded: true, restoreBytes: null } } }).status, 'proven');
+  assert.equal(deriveReuse({ ...base, artifact: art({ ours: null }), receipt: { cache: { upgraded: false, restoreBytes: null } } }).reason, 'cache-not-upgraded');
+  // a failed job after a recorded non-ours URL is still a fallback; the other backends ignore ours
+  assert.equal(deriveReuse({ ...base, conclusion: 'failure', artifact: art({ ours: false }) }).reason, 'cache-not-ours');
+  assert.equal(deriveReuse({ arm: 'warm', backend: 'github-actions-cache', conclusion: 'success', receipt: null, artifact: artifactFor({ cache: { hit: true, restoreBytes: 5, markerMatch: true, ours: false } }) }).status, 'proven');
+});
+
+test('a geo-cache slot collects with no receipts file, and its cold arm needs no URL proof', () => {
+  const id = { backend: 'ci-router-geo-cache', route: 'ci-router-aws-ec2-4vcpu', cohort: 'A1' };
+  const coldId = { arm: 'cold', armOrder: 1, backend: null, route: 'ci-router-aws-ec2-4vcpu', cohort: 'A1' };
+  const warmArt = artifactFor({ ...id, cacheKey: 'repush-a1-1-ci-router-geo-cache-node-typescript', cache: { hit: true, restoreBytes: 9, markerMatch: true, ours: true } });
+  const coldArt = artifactFor({ ...coldId, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null, ours: null } });
+  const r = build([run(100, { identity: coldId }), run(101, { identity: id })], { readArtifact: (p) => (p.includes('-cold-') ? coldArt : warmArt) });
+  assert.deepEqual(r.rows.map((x) => [x.arm, x.reuse.status]), [['cold', 'unproven'], ['warm', 'proven']]);
+  assert.deepEqual(r.checks.filter((c) => !/^slot-/.test(c.check)), []);
+});
+
 test('volume, pool, fork and snapshot mechanisms are proven by their receipt block only', () => {
   const d = (backend, receipt) => deriveReuse({ arm: 'warm', backend, conclusion: 'success', artifact: null, receipt });
   assert.deepEqual(d('ci-router-sticky-volume', { volume: { restored: true } }), { status: 'proven', evidence: ['receipt.volume.restored'], reason: null });
@@ -211,7 +244,9 @@ test('readRepushArtifact parses against the schema and drops everything else', (
   assert.equal(good.slotId, 'a1-1');
   assert.deepEqual(Object.keys(good.timings).sort(), ['editSeconds', 'restoreSeconds', 'saveSeconds', 'setupSeconds', 'workSeconds']);
   assert.equal(good.evil, undefined);
-  assert.deepEqual(good.cache, { hit: true, restoreBytes: 123456, markerMatch: true });
+  assert.deepEqual(good.cache, { hit: true, restoreBytes: 123456, markerMatch: true, ours: null });
+  assert.equal(readRepushArtifact(write('ours.json', artifactFor({ cache: { hit: true, restoreBytes: 1, markerMatch: true, ours: true } }))).cache.ours, true);
+  assert.equal(readRepushArtifact(write('ours2.json', artifactFor({ cache: { hit: true, restoreBytes: 1, markerMatch: true, ours: 'yes' } }))).cache.ours, null);
   assert.equal(good.coldDisabledBy, null);
   assert.equal(readRepushArtifact(write('cold.json', { ...artifactFor({ arm: 'cold', backend: null, cacheKey: null }), coldDisabledBy: 'volumes-repo-unlisted' })).coldDisabledBy, 'volumes-repo-unlisted');
   assert.equal(readRepushArtifact(write('cold2.json', { ...artifactFor({ arm: 'cold', backend: null, cacheKey: null }), coldDisabledBy: '../x' })).coldDisabledBy, null);
@@ -227,7 +262,7 @@ test('readRepushArtifact parses against the schema and drops everything else', (
   }
   const bad = readRepushArtifact(write('values.json', { ...artifactFor(), timings: { restoreSeconds: -1, setupSeconds: 'x', editSeconds: null, workSeconds: 1e12, saveSeconds: Number.NaN }, cache: { hit: 'true', restoreBytes: 1.5, markerMatch: 1 } }));
   assert.deepEqual(bad.timings, { restoreSeconds: null, setupSeconds: null, editSeconds: null, workSeconds: null, saveSeconds: null });
-  assert.deepEqual(bad.cache, { hit: null, restoreBytes: null, markerMatch: null });
+  assert.deepEqual(bad.cache, { hit: null, restoreBytes: null, markerMatch: null, ours: null });
   assert.equal(readRepushArtifact(join(dir, 'missing.json')), null);
   symlinkSync('/etc/passwd', join(dir, 'link.json'));
   assert.equal(readRepushArtifact(join(dir, 'link.json')), null);
@@ -459,7 +494,7 @@ test('the artifact the in-job scripts write is the artifact the collector reads'
   const a = readRepushArtifact(join(out, 'repush.json'));
   assert.ok(a);
   assert.equal(a.backend, 'blacksmith-sticky-disk');
-  assert.deepEqual(a.cache, { hit: null, restoreBytes: 4096, markerMatch: true });
+  assert.deepEqual(a.cache, { hit: null, restoreBytes: 4096, markerMatch: true, ours: null });
   assert.equal(a.cacheKey, 'repush-a1-1-node-typescript');
 });
 
@@ -518,7 +553,7 @@ test('main takes the visibility from the repository: a private repository withou
 });
 
 test('reuse reasons and evidence are fixed short tokens: no digit runs, no slashes, no hashes', () => {
-  const cache = [null, { hit: false, restoreBytes: 0, markerMatch: false }, { hit: true, restoreBytes: 9, markerMatch: true }, { hit: null, restoreBytes: null, markerMatch: null }];
+  const cache = [null, { hit: false, restoreBytes: 0, markerMatch: false }, { hit: true, restoreBytes: 9, markerMatch: true }, { hit: null, restoreBytes: null, markerMatch: null }, { hit: true, restoreBytes: 9, markerMatch: true, ours: true }, { hit: true, restoreBytes: 9, markerMatch: true, ours: false }];
   const receipts = [null, { volume: { restored: false }, cache: { upgraded: false, restoreBytes: 5 }, pool: { claimId: null }, fork: { parentId: null }, snapshot: { resumed: false } }, { volume: { restored: true }, cache: { upgraded: true, restoreBytes: 5 }, pool: { claimId: 'x' }, fork: { parentId: 'y' }, snapshot: { resumed: true } }];
   for (const backend of ['ci-router-geo-cache', 'ci-router-sticky-volume', 'ci-router-fork-warm', 'ci-router-stopped-pool', 'ci-router-snapshot-resume', 'github-actions-cache', 'depot-cache', 'blacksmith-sticky-disk', 'namespace-cache-volume']) {
     for (const c of cache) for (const receipt of receipts) for (const conclusion of ['success', 'failure', null]) {

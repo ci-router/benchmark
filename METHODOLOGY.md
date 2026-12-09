@@ -473,11 +473,20 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   (bytes on disk after the restore).
   A cache miss does not fail the job, so the arm is measured and recorded as a
   fallback (below), unlike the warm mode above, where a miss fails the job.
-- The router's own proof comes from receipts that the router produced elsewhere. The
-  collector takes an optional receipts file (`--receipts`) keyed by run id and maps
-  `volume.restored`, `cache.upgraded`, a pool claim, a fork parent and a snapshot
-  resume to `reuse.evidence`. Without a receipt the router's arms are `unproven`, not
-  `proven`: a cache hit alone cannot say which cache served it.
+- The geo cache is proven in the job itself, with no receipt: the probe step records a
+  boolean, `cache.ours`, from the shape of `ACTIONS_CACHE_URL` (the router's cache URL has
+  a `/k/` path; another URL, GitHub's for example, is `false`; unset is `null`). The URL
+  and its keys are never printed or written. `ci-router-geo-cache` is `proven` when
+  `cache.ours` is true and the restore hit, restored bytes and carries this slot's
+  marker (evidence `cache.url`, `restoreBytes>0`, `marker.slot`, `cache.hit`); it is a
+  `fallback` (`cache-not-ours`) when the URL is not the router's, and `unproven` when
+  it is not known. A receipt with `cache.upgraded` stays an alternative proof, and the
+  cold arm of a geo-cache slot needs neither; `--receipts` is optional for it.
+- The other router mechanisms are proven by receipts that the router produced
+  elsewhere. The collector takes an optional receipts file (`--receipts`) keyed by run
+  id and maps `volume.restored`, a pool claim, a fork parent and a snapshot resume to
+  `reuse.evidence`. Without a receipt those arms are `unproven`, not `proven`: a
+  cache hit alone cannot say which mechanism served it.
 - The collector checks, per slot, that a cold and a warm arm are present, that
   every arm has the same `editId` and route, that no arm repeats, and that the
   start order matches `armOrder`. Findings go to `checks.json`; they never remove a

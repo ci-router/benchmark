@@ -285,6 +285,34 @@ test('runSlot dispatches every arm when each submission is quick', async () => {
   assert.ok(out.windowSeconds < 1);
 });
 
+test('a routed offering plans a sequential slot, a direct provider keeps the one-minute window', () => {
+  assert.equal(plan().sequential, false);
+  const routed = planSlot(
+    parseCohortConfig({ cohort: 'A1', workload: 'node-deps', repository: 'ci-router/benchmark', ref: 'main', workflow: 'repush.yml', offerings: [{ route: 'ci-router-ubicloud-medium', runsOn: ['ci-router', '4cpu'], estimatedUsdPerRun: 0.02, routed: true, arms: [{ arm: 'cold' }, { arm: 'warm', backend: 'ci-router-geo-cache' }] }] }),
+    { offering: 'ci-router-ubicloud-medium', slotIndex: 0, routes: [] },
+  );
+  assert.equal(routed.sequential, true);
+});
+
+test('a sequential slot dispatches each arm only after the previous arm has finished', async () => {
+  const gh = fakeGitHub();
+  const out = await runSlot({ ...plan({ slotIndex: 1 }), sequential: true }, ctx, deps(gh));
+  assert.deepEqual(posts(gh), ['prime:warm:1', 'measure:warm:1', 'measure:cold:2']);
+  const secondPost = gh.calls.findLastIndex((c) => c.method === 'POST');
+  const firstDone = gh.calls.findLastIndex((c, i) => i < secondPost && c.path.endsWith('/runs/9001'));
+  assert.ok(firstDone > gh.calls.findIndex((c) => c.method === 'POST' && c.body.inputs.arm === 'warm' && c.body.inputs.phase === 'measure'));
+  assert.equal(gh.runs.find((r) => r.id === 9001).polls >= 2, true);
+  assert.equal(out.sequential, true);
+  assert.deepEqual(out.runs.map((r) => [r.phase, r.arm, r.runId, r.conclusion]), [['prime', 'warm', 9000, 'success'], ['measure', 'warm', 9001, 'success'], ['measure', 'cold', 9002, 'success']]);
+});
+
+test('a sequential slot never trips the one-minute window, however slow each arm is', async () => {
+  const gh = fakeGitHub();
+  let t = 0;
+  const out = await runSlot({ ...plan({ slotIndex: 1 }), sequential: true }, ctx, { ...deps(gh), now: () => (t += 40_000) });
+  assert.equal(out.runs.filter((r) => r.phase === 'measure').length, 2);
+});
+
 test('runSlot refuses a slot id that an earlier run already used, before dispatching anything', async () => {
   const used = jobName({ phase: 'measure', cohort: 'A1', slotId: 'a1-20261209-3f9a', arm: 'cold', armOrder: 1, backend: null, editId: 'e-old', route: 'github-hosted-4vcpu' });
   const gh = fakeGitHub({ preexisting: [{ id: 5, display_title: used, event: 'workflow_dispatch', head_branch: 'main' }] });

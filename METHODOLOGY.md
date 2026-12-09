@@ -394,8 +394,13 @@ One slot is one cycle on one provider, size and workload. In order:
 1. **Prime (not scored).** Each warm arm runs `setup.sh` with its mechanism
    attached (a cache step or a mounted disk or volume), writes a marker file with the
    slot id into the cached directory, and saves. A failed prime stops the slot.
-2. **Measured arms, submitted in the same minute window.** One cold arm and one or
-   more warm arms are dispatched back to back. Every arm runs `setup.sh`, then the
+2. **Measured arms, submitted in the same minute window** (direct providers) **or one
+   at a time** (a routed offering). One cold arm and one or
+   more warm arms are dispatched back to back; a routed slot dispatches the next arm only
+   after the previous arm's run finished. Two queued jobs with the same labels can be handed
+   each other's runner (the receipt then says `rebound`), which moved a router-side arm's
+   per-VM cache setup to the wrong job in 3 of 10 staging slots (SYL-746), so the router never
+   has two arms of one slot in its queue together. Every arm runs `setup.sh`, then the
    same one-line edit (`edit.sh <editId>`, an appended comment line in
    `src/compiler/utilities.ts`, derived only from `editId`), then `work.sh`. The cold arm
    builds the same changed commit as the warm arm.

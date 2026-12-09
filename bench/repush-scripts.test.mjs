@@ -55,7 +55,7 @@ test('timing: only known labels and verbs are accepted', () => {
 
 // ---- repush-record.sh
 
-const identity = { PHASE: 'measure', COHORT: 'A1', SLOT_ID: 'a1-1', ARM: 'warm', ARM_ORDER: '2', BACKEND: 'github-actions-cache', EDIT_ID: 'edit-1', ROUTE: 'github-hosted-4vcpu', WORKLOAD: 'node-typescript' };
+const identity = { COLD_DISABLED_BY: '', PHASE: 'measure', COHORT: 'A1', SLOT_ID: 'a1-1', ARM: 'warm', ARM_ORDER: '2', BACKEND: 'github-actions-cache', EDIT_ID: 'edit-1', ROUTE: 'github-hosted-4vcpu', WORKLOAD: 'node-typescript' };
 
 test('record validate accepts the agreed identities and refuses the rest, naming the field and not the value', () => {
   assert.equal(sh(record, ['validate'], identity).status, 0);
@@ -79,6 +79,9 @@ test('record validate accepts the agreed identities and refuses the rest, naming
   refuse({ ROUTE: 'a b' }, 'ROUTE');
   refuse({ WORKLOAD: 'rust-analyzer' }, 'WORKLOAD');
   refuse({ BACKEND: 'depot-cache', COHORT: 'B1' }, 'COHORT');
+  refuse({ COLD_DISABLED_BY: 'volumes-repo-unlisted' }, 'COLD_DISABLED_BY');
+  refuse({ ARM: 'cold', BACKEND: '', COLD_DISABLED_BY: 'made-up' }, 'COLD_DISABLED_BY');
+  assert.equal(sh(record, ['validate'], { ...identity, ARM: 'cold', BACKEND: '', COLD_DISABLED_BY: 'volumes-repo-unlisted' }).status, 0);
 });
 
 function benchDirWithCache(content = 'x'.repeat(2000)) {
@@ -183,4 +186,22 @@ test('edit.sh refuses a bad editId, a dirty tree and a missing source', () => {
   writeFileSync(join(t.src, 'dirty.txt'), 'x');
   assert.notEqual(sh(edit, ['edit-1'], { BENCH_DIR: t.dir }).status, 0);
   assert.notEqual(sh(edit, ['edit-1'], { BENCH_DIR: tmp('empty-') }).status, 0);
+});
+
+test('record finish writes the key each backend really uses, and the cold-disable control of a cold arm', () => {
+  const key = (env) => {
+    const out = tmp('out-');
+    const r = sh(record, ['finish'], { ...identity, REPUSH_OUT: out, ...env }, root);
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(readFileSync(join(out, 'repush.json'), 'utf8'));
+  };
+  assert.equal(key({}).cacheKey, 'repush-a1-1-github-actions-cache-node-typescript');
+  assert.equal(key({ BACKEND: 'depot-cache' }).cacheKey, 'repush-a1-1-depot-cache-node-typescript');
+  assert.equal(key({ BACKEND: 'blacksmith-sticky-disk' }).cacheKey, 'repush-a1-1-node-typescript');
+  assert.equal(key({ BACKEND: 'namespace-cache-volume' }).cacheKey, null);
+  assert.equal(key({ COHORT: 'B1', BACKEND: 'ci-router-sticky-volume' }).cacheKey, null);
+  assert.equal(key({}).coldDisabledBy, null);
+  const cold = key({ ARM: 'cold', BACKEND: '', ARM_ORDER: '1', COLD_DISABLED_BY: 'volumes-repo-unlisted' });
+  assert.equal(cold.coldDisabledBy, 'volumes-repo-unlisted');
+  assert.equal(cold.cacheKey, null);
 });

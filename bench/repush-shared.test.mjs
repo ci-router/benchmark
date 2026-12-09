@@ -10,6 +10,8 @@ import {
   JOB_NAME_EXPRESSION,
   OUR_BACKENDS,
   PHASES,
+  COLD_CONTROLS,
+  ROUTER_SIDE_BACKENDS,
   WARM_BACKENDS,
   artifactName,
   cacheKey,
@@ -27,6 +29,16 @@ test('the backends are the contract list, ours first, direct providers separate'
   assert.deepEqual(DIRECT_BACKENDS, ['github-actions-cache', 'depot-cache', 'blacksmith-sticky-disk', 'namespace-cache-volume']);
   assert.deepEqual(WARM_BACKENDS, [...OUR_BACKENDS, ...DIRECT_BACKENDS]);
   assert.deepEqual(CACHE_STEP_BACKENDS, ['ci-router-geo-cache', 'github-actions-cache', 'depot-cache', 'blacksmith-sticky-disk', 'namespace-cache-volume']);
+});
+
+test('each router-side mechanism names the one documented control that turns it off', () => {
+  assert.deepEqual(ROUTER_SIDE_BACKENDS, ['ci-router-sticky-volume', 'ci-router-fork-warm', 'ci-router-stopped-pool', 'ci-router-snapshot-resume']);
+  assert.deepEqual(COLD_CONTROLS, {
+    'ci-router-sticky-volume': 'volumes-repo-unlisted',
+    'ci-router-fork-warm': 'fork-flag-off',
+    'ci-router-stopped-pool': 'pool-flag-off',
+    'ci-router-snapshot-resume': 'image-stock',
+  });
 });
 
 test('jobName and parseRepushName round-trip a warm and a cold identity', () => {
@@ -77,6 +89,12 @@ test('jobName refuses an identity the parser would refuse', () => {
 test('cacheKey carries the slot, the backend and the workload; artifactName the slot, arm and order', () => {
   assert.equal(cacheKey({ slotId: 'a1-1', backend: 'depot-cache', workload: 'node-typescript' }), 'repush-a1-1-depot-cache-node-typescript');
   assert.throws(() => cacheKey({ slotId: 'a1 1', backend: 'depot-cache', workload: 'node-typescript' }), /slotId/);
+  // what each backend really uses: a sticky disk is keyed without the backend, a Namespace volume has no key,
+  // and a mechanism switched on the router side has none either
+  assert.equal(cacheKey({ slotId: 'a1-1', backend: 'blacksmith-sticky-disk', workload: 'node-typescript' }), 'repush-a1-1-node-typescript');
+  for (const backend of ['namespace-cache-volume', 'ci-router-sticky-volume', 'ci-router-fork-warm', 'ci-router-stopped-pool', 'ci-router-snapshot-resume']) {
+    assert.equal(cacheKey({ slotId: 'a1-1', backend, workload: 'node-typescript' }), null, backend);
+  }
   assert.equal(artifactName({ slotId: 'a1-1', arm: 'cold', armOrder: 1 }), 'repush-a1-1-cold-1');
 });
 

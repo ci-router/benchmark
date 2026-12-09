@@ -8,11 +8,20 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const wf = readFileSync(join(root, '.github', 'workflows', 'repush.yml'), 'utf8');
 const lines = wf.split('\n');
 
-test('the re-push workflow is dispatch-only and holds no token permission', () => {
+test('the re-push workflow is dispatch-only and its workflow-level token has no permission', () => {
   assert.match(wf, /^on:\n {2}workflow_dispatch:/m);
   assert.doesNotMatch(wf, /^ {2}(schedule|push|pull_request|pull_request_target|workflow_run):/m);
   assert.match(wf, /^permissions: \{\}$/m);
   assert.doesNotMatch(wf, /secrets\./);
+});
+
+test('only the job reads the repository: contents read, every other scope none, credentials not persisted', () => {
+  const job = wf.slice(wf.indexOf('\n  repush:'));
+  const block = /\n {4}permissions:\n((?: {6}\S.*\n)+)/.exec(job);
+  assert.ok(block, 'the job declares its permissions');
+  assert.equal(block[1], '      contents: read\n');
+  assert.doesNotMatch(wf.slice(0, wf.indexOf('\njobs:')), /contents:/);
+  assert.match(wf, /uses: actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}persist-credentials: false/);
 });
 
 test('the re-push workflow takes exactly the agreed inputs', () => {
@@ -22,7 +31,7 @@ test('the re-push workflow takes exactly the agreed inputs', () => {
     const m = /^ {6}([A-Za-z]+):$/.exec(lines[i]);
     if (m) names.push(m[1]);
   }
-  assert.deepEqual(names, ['phase', 'route', 'runsOn', 'arm', 'backend', 'slotId', 'editId', 'armOrder', 'cohort', 'workload']);
+  assert.deepEqual(names, ['phase', 'route', 'runsOn', 'arm', 'backend', 'slotId', 'editId', 'armOrder', 'cohort', 'workload', 'coldDisabledBy']);
 });
 
 test('every action is pinned to a commit sha with its version in a comment', () => {
@@ -73,4 +82,10 @@ test('the workflow works from a copied repository: no hard-coded repository, own
   assert.doesNotMatch(wf, /ci-router\//);
   assert.doesNotMatch(wf, /runs-on: (?!\$\{\{ fromJSON\(inputs\.runsOn\) \}\})/);
   assert.doesNotMatch(wf, /repository:/);
+});
+
+test('a mounted sticky disk is keyed by the slot, a Namespace volume by no key', () => {
+  assert.ok(wf.includes('key: repush-${{ inputs.slotId }}-${{ inputs.workload }}'));
+  const volume = wf.slice(wf.indexOf('- name: mount cache volume'), wf.indexOf('- name: restore cache'));
+  assert.doesNotMatch(volume, /key:/);
 });

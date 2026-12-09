@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildRepushRows, deriveReuse, parseReceipts, readRepushArtifact } from './repush-collect.mjs';
+import { buildRepushRows, deriveReuse, parseReceipts, readRepushArtifact, resolveVisibility } from './repush-collect.mjs';
 import { jobName } from './repush-shared.mjs';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'repush-collect.mjs');
@@ -122,6 +122,19 @@ test('a warm arm without an artifact, or whose job failed, is unproven with a re
   assert.equal(deriveReuse({ arm: 'warm', backend: 'depot-cache', conclusion: null, artifact: artifactFor(), receipt: null }).reason, 'job-unknown');
 });
 
+test('a failed job keeps the negative evidence it recorded: a miss is a fallback, only the unknown stays unproven', () => {
+  const failed = (backend, artifact, receipt = null) => deriveReuse({ arm: 'warm', backend, conclusion: 'failure', artifact, receipt });
+  const miss = artifactFor({ cache: { hit: false, restoreBytes: 0, markerMatch: false } });
+  assert.deepEqual(failed('github-actions-cache', miss), { status: 'fallback', evidence: [], reason: 'cache-miss' });
+  assert.deepEqual(failed('blacksmith-sticky-disk', artifactFor({ cache: { hit: null, restoreBytes: 0, markerMatch: false } })), { status: 'fallback', evidence: [], reason: 'marker-mismatch' });
+  assert.equal(failed('ci-router-sticky-volume', null, { volume: { restored: false } }).reason, 'volume-not-restored');
+  assert.equal(failed('ci-router-stopped-pool', null, { pool: { claimId: null } }).reason, 'no-pool-claim');
+  assert.equal(failed('ci-router-geo-cache', artifactFor(), { cache: { upgraded: false, restoreBytes: null } }).reason, 'cache-not-upgraded');
+  assert.deepEqual(failed('github-actions-cache', artifactFor()), { status: 'unproven', evidence: [], reason: 'job-failure' });
+  assert.equal(failed('github-actions-cache', null).reason, 'job-failure');
+  assert.equal(deriveReuse({ arm: 'warm', backend: 'depot-cache', conclusion: 'cancelled', artifact: miss, receipt: null }).status, 'fallback');
+});
+
 test('the geo cache is proven only with a receipt that says the router upgraded the cache', () => {
   const artifact = artifactFor({ backend: 'ci-router-geo-cache' });
   const base = { arm: 'warm', backend: 'ci-router-geo-cache', conclusion: 'success', artifact };
@@ -199,6 +212,9 @@ test('readRepushArtifact parses against the schema and drops everything else', (
   assert.deepEqual(Object.keys(good.timings).sort(), ['editSeconds', 'restoreSeconds', 'saveSeconds', 'setupSeconds', 'workSeconds']);
   assert.equal(good.evil, undefined);
   assert.deepEqual(good.cache, { hit: true, restoreBytes: 123456, markerMatch: true });
+  assert.equal(good.coldDisabledBy, null);
+  assert.equal(readRepushArtifact(write('cold.json', { ...artifactFor({ arm: 'cold', backend: null, cacheKey: null }), coldDisabledBy: 'volumes-repo-unlisted' })).coldDisabledBy, 'volumes-repo-unlisted');
+  assert.equal(readRepushArtifact(write('cold2.json', { ...artifactFor({ arm: 'cold', backend: null, cacheKey: null }), coldDisabledBy: '../x' })).coldDisabledBy, null);
   for (const [name, content] of [
     ['wrong-schema.json', { ...artifactFor(), schema: 'other' }],
     ['array.json', []],
@@ -444,7 +460,7 @@ test('the artifact the in-job scripts write is the artifact the collector reads'
   assert.ok(a);
   assert.equal(a.backend, 'blacksmith-sticky-disk');
   assert.deepEqual(a.cache, { hit: null, restoreBytes: 4096, markerMatch: true });
-  assert.equal(a.cacheKey, 'repush-a1-1-blacksmith-sticky-disk-node-typescript');
+  assert.equal(a.cacheKey, 'repush-a1-1-node-typescript');
 });
 
 test('main collects public runs into results/<suite>/<run>-<attempt>.jsonl and the checks beside, not under results', async () => {
@@ -464,6 +480,7 @@ test('main collects public runs into results/<suite>/<run>-<attempt>.jsonl and t
   const fetchFn = async (url) => {
     seen.push(url);
     const u = new URL(url);
+    if (u.pathname === '/repos/ci-router/benchmark') return { ok: true, status: 200, json: async () => ({ full_name: 'ci-router/benchmark', private: false }) };
     const m = /\/actions\/runs\/(\d+)(\/attempts\/1\/jobs)?$/.exec(u.pathname);
     const f = fixtures[m[1]];
     return { ok: true, status: 200, json: async () => (m[2] ? { total_count: f.jobs.length, jobs: f.jobs } : f.run) };
@@ -481,18 +498,20 @@ test('main collects public runs into results/<suite>/<run>-<attempt>.jsonl and t
   assert.ok(!JSON.stringify(checks).includes('tok'));
 });
 
-test('main puts rows of a private repository in internal/<suite>/repush.jsonl, never under results', async () => {
+test('main takes the visibility from the repository: a private repository without the flag still goes to internal/, a wrong flag is refused', async () => {
   const { main } = await import('./repush-collect.mjs');
   const arts = mkdtempSync(join(tmpdir(), 'arts-'));
   const out = mkdtempSync(join(tmpdir(), 'out-'));
   const priv = { run: { head_repository: { full_name: 'ci-router/benchmark-internal' } } };
   const fixtures = { 100: run(100, { identity: { arm: 'cold', armOrder: 1, backend: null }, ...priv }), 101: run(101, priv) };
   const fetchFn = async (url) => {
+    if (new URL(url).pathname === '/repos/ci-router/benchmark-internal') return { ok: true, status: 200, json: async () => ({ full_name: 'ci-router/benchmark-internal', private: true }) };
     const m = /\/actions\/runs\/(\d+)(\/attempts\/1\/jobs)?$/.exec(new URL(url).pathname);
     const f = fixtures[m[1]];
     return { ok: true, status: 200, json: async () => (m[2] ? { total_count: f.jobs.length, jobs: f.jobs } : f.run) };
   };
-  await main(['--runs', '100,101', '--artifacts', arts, '--out', out, '--repo', 'ci-router/benchmark-internal', '--visibility', 'private'], { GITHUB_TOKEN: 'tok' }, { fetchFn });
+  await main(['--runs', '100,101', '--artifacts', arts, '--out', out, '--repo', 'ci-router/benchmark-internal'], { GITHUB_TOKEN: 'tok' }, { fetchFn });
+  await assert.rejects(() => main(['--runs', '100,101', '--artifacts', arts, '--out', mkdtempSync(join(tmpdir(), 'out-')), '--repo', 'ci-router/benchmark-internal', '--visibility', 'public'], { GITHUB_TOKEN: 'tok' }, { fetchFn }), /mismatch/);
   assert.deepEqual(readdirSync(out).sort(), ['internal', 'repush-checks.json']);
   const rows = readFileSync(join(out, 'internal', '0.2.0', 'repush.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(rows.map((r) => [r.runId, r.runUrl, r.runRef.evidence]), [[100, null, 'redacted-run'], [101, null, 'redacted-run']]);
@@ -510,4 +529,56 @@ test('reuse reasons and evidence are fixed short tokens: no digit runs, no slash
       }
     }
   }
+});
+
+test('the recorded cache key must be the one the backend really uses', () => {
+  const key = (backend, cacheKey) => build([run(101, { identity: { backend } })], { readArtifact: () => artifactFor({ backend, cacheKey }) }).checks.some((c) => c.check === 'cache-key-mismatch');
+  assert.equal(key('github-actions-cache', 'repush-a1-1-github-actions-cache-node-typescript'), false);
+  assert.equal(key('blacksmith-sticky-disk', 'repush-a1-1-node-typescript'), false);
+  assert.equal(key('namespace-cache-volume', null), false);
+  assert.equal(key('blacksmith-sticky-disk', 'repush-a1-1-blacksmith-sticky-disk-node-typescript'), true);
+  assert.equal(key('namespace-cache-volume', 'repush-a1-1-namespace-cache-volume-node-typescript'), true);
+  assert.equal(key('github-actions-cache', 'repush-a1-1-node-typescript'), true);
+});
+
+test('a rerun of a run is not collected as a later attempt of its first attempt', () => {
+  const { rows, checks } = build([run(101, { run: { run_attempt: 2 } })], {});
+  assert.equal(rows.length, 0);
+  assert.ok(checks.some((c) => c.check === 'refused-run' && /attempt/.test(c.detail)));
+  assert.equal(build([run(101, { run: { run_attempt: 1 } })], {}).rows[0].attempt, 1);
+});
+
+const routerSlot = (coldArtifact) => {
+  const coldId = { cohort: 'B1', arm: 'cold', armOrder: 1, backend: null, route: 'ci-router-aws-ec2-4vcpu' };
+  const warmId = { cohort: 'B1', backend: 'ci-router-sticky-volume', route: 'ci-router-aws-ec2-4vcpu' };
+  const cold = { ...artifactFor({ cohort: 'B1', arm: 'cold', armOrder: 1, backend: null, cacheKey: null, route: 'ci-router-aws-ec2-4vcpu', cache: { hit: null, restoreBytes: null, markerMatch: null } }), ...coldArtifact };
+  return build([run(100, { identity: coldId }), run(101, { identity: warmId })], {
+    readArtifact: (path) => (path.includes('-cold-') ? cold : null),
+    receipts: parseReceipts({ receipts: [{ runId: 101, volume: { restored: true } }] }),
+  });
+};
+
+test('a slot of a router-side mechanism records its cold-disable control, and is flagged without a matching one', () => {
+  const ok = routerSlot({ coldDisabledBy: 'volumes-repo-unlisted' });
+  assert.deepEqual(ok.controls, [{ slotId: 'a1-1', coldDisabledBy: 'volumes-repo-unlisted' }]);
+  assert.ok(!ok.checks.some((c) => c.check === 'cold-disable-unproven'));
+  for (const bad of [{ coldDisabledBy: null }, { coldDisabledBy: 'pool-flag-off' }]) {
+    const r = routerSlot(bad);
+    assert.ok(r.checks.some((c) => c.check === 'cold-disable-unproven' && c.slotId === 'a1-1'), JSON.stringify(bad));
+    assert.equal(r.rows.length, 2, 'the rows are kept');
+  }
+  const cacheOnly = build([run(100, { identity: { arm: 'cold', armOrder: 1, backend: null } }), run(101)], {});
+  assert.ok(!cacheOnly.checks.some((c) => c.check === 'cold-disable-unproven'));
+});
+
+test('resolveVisibility takes the API flag, refuses a mismatch and fails closed when it cannot tell', () => {
+  assert.equal(resolveVisibility({ explicit: undefined, apiPrivate: true }), 'private');
+  assert.equal(resolveVisibility({ explicit: undefined, apiPrivate: false }), 'public');
+  assert.equal(resolveVisibility({ explicit: 'private', apiPrivate: true }), 'private');
+  assert.equal(resolveVisibility({ explicit: 'public', apiPrivate: false }), 'public');
+  assert.throws(() => resolveVisibility({ explicit: 'public', apiPrivate: true }), /mismatch/);
+  assert.throws(() => resolveVisibility({ explicit: 'private', apiPrivate: false }), /mismatch/);
+  assert.throws(() => resolveVisibility({ explicit: undefined, apiPrivate: null }), /--visibility/);
+  assert.equal(resolveVisibility({ explicit: 'private', apiPrivate: null }), 'private');
+  assert.throws(() => resolveVisibility({ explicit: 'secret', apiPrivate: true }), /--visibility/);
 });

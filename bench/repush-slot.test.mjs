@@ -97,7 +97,7 @@ test('dispatchBody carries the ref and the string inputs, and the run name match
   const p = plan();
   const body = dispatchBody(p, p.arms[1]);
   assert.equal(body.ref, 'main');
-  assert.deepEqual(Object.keys(body.inputs).sort(), ['arm', 'armOrder', 'backend', 'cohort', 'editId', 'phase', 'route', 'runsOn', 'slotId', 'workload']);
+  assert.deepEqual(Object.keys(body.inputs).sort(), ['arm', 'armOrder', 'backend', 'coldDisabledBy', 'cohort', 'editId', 'phase', 'route', 'runsOn', 'slotId', 'workload']);
   assert.equal(p.arms[1].runName, jobName({ phase: 'measure', cohort: 'A1', slotId: p.slotId, arm: 'warm', armOrder: 2, backend: 'github-actions-cache', editId: 'edit-1', route: 'github-hosted-4vcpu' }));
 });
 
@@ -173,7 +173,7 @@ test('default ids pass the repository identifier scan: no 40-hex sha, no long di
 
 // ---- runSlot against a fake GitHub
 
-function fakeGitHub({ conclusion = () => 'success', hide = () => false, returnRunId = false, titleOf = (r) => r.display_title } = {}) {
+function fakeGitHub({ preexisting = [], conclusion = () => 'success', hide = () => false, returnRunId = false, titleOf = (r) => r.display_title } = {}) {
   const calls = [];
   const runs = [];
   let next = 9000;
@@ -198,7 +198,7 @@ function fakeGitHub({ conclusion = () => 'success', hide = () => false, returnRu
         : { ok: true, status: 204, json: async () => ({}) };
     }
     if (method === 'GET' && u.pathname === '/repos/ci-router/benchmark/actions/workflows/repush.yml/runs') {
-      return json(200, { workflow_runs: runs.filter((r) => !hide(r)).map((r) => ({ id: r.id, display_title: r.display_title, event: 'workflow_dispatch', head_branch: 'main', status: 'queued' })) });
+      return json(200, { workflow_runs: [...preexisting, ...runs.filter((r) => !hide(r)).map((r) => ({ id: r.id, display_title: r.display_title, event: 'workflow_dispatch', head_branch: 'main', status: 'queued' }))] });
     }
     const m = /^\/repos\/ci-router\/benchmark\/actions\/runs\/(\d+)$/.exec(u.pathname);
     if (method === 'GET' && m) {
@@ -262,13 +262,89 @@ test('runSlot gives up, naming the arm, when GitHub never shows the dispatched r
   await assert.rejects(() => runSlot(plan(), ctx, { ...deps(gh), timeoutMs: 5 }), /could not find the run/);
 });
 
-test('runSlot warns when the arms were not submitted within one minute', async () => {
+test('runSlot fails the slot, without dispatching the next arm, once the one-minute window has passed', async () => {
   const gh = fakeGitHub();
   let t = 0;
   const d = { ...deps(gh), now: () => (t += 40_000) };
-  const out = await runSlot(plan(), ctx, d);
-  assert.ok(out.windowSeconds > 60);
-  assert.ok(out.warnings.some((w) => /one minute/.test(w)));
+  await assert.rejects(() => runSlot(plan(), ctx, d), (err) => {
+    assert.match(err.message, /one minute/);
+    assert.match(err.message, /no further arm was dispatched/);
+    assert.match(err.message, /measure cold 1/);
+    assert.match(err.message, /9001/);
+    return true;
+  });
+  assert.deepEqual(posts(gh), ['prime:warm:2', 'measure:cold:1']);
+});
+
+test('runSlot dispatches every arm when each submission is quick', async () => {
+  const gh = fakeGitHub();
+  let t = 0;
+  const out = await runSlot(plan(), ctx, { ...deps(gh), now: () => (t += 10) });
+  assert.equal(out.runs.filter((r) => r.phase === 'measure').length, 2);
+  assert.ok(out.windowSeconds < 1);
+});
+
+test('runSlot refuses a slot id that an earlier run already used, before dispatching anything', async () => {
+  const used = jobName({ phase: 'measure', cohort: 'A1', slotId: 'a1-20261209-3f9a', arm: 'cold', armOrder: 1, backend: null, editId: 'e-old', route: 'github-hosted-4vcpu' });
+  const gh = fakeGitHub({ preexisting: [{ id: 5, display_title: used, event: 'workflow_dispatch', head_branch: 'main' }] });
+  await assert.rejects(() => runSlot(plan(), ctx, deps(gh)), /already used/);
+  assert.deepEqual(posts(gh), []);
+  const other = fakeGitHub({ preexisting: [{ id: 6, display_title: used.replace('a1-20261209-3f9a', 'a1-20261209-0000'), event: 'workflow_dispatch', head_branch: 'main' }] });
+  await runSlot(plan(), ctx, deps(other));
+});
+
+test('the USD cap is exact: estimates are whole micro-dollars, so no rounding can slip under the cap', () => {
+  const cfg = config();
+  cfg.offerings[0].estimatedUsdPerRun = 0.0000004;
+  assert.throws(() => parseCohortConfig(cfg), /estimatedUsdPerRun/);
+  cfg.offerings[0].estimatedUsdPerRun = 0.000001;
+  const p = planSlot(parseCohortConfig(cfg), { offering: 'github-hosted-4vcpu', slotIndex: 0, slotId: 'a1-1', editId: 'e-1', routes });
+  assert.equal(p.estimatedMicroUsd, 3);
+  assert.throws(() => checkCaps(p, { maxArms: 2, maxUsd: 0.000002 }), /usd cap/i);
+  assert.doesNotThrow(() => checkCaps(p, { maxArms: 2, maxUsd: 0.000003 }));
+  assert.throws(() => checkCaps(p, { maxArms: 2, maxUsd: 0.0000001 }), /maxUsd/);
+});
+
+// ---- router-side arms need a proof that the cold arm has the mechanism off
+
+const routerConfig = (mutate) => {
+  const cfg = config();
+  cfg.cohort = 'B1';
+  cfg.offerings[0] = {
+    route: 'ci-router-aws-ec2-4vcpu',
+    routed: true,
+    runsOn: ['ci-router', '4cpu'],
+    estimatedUsdPerRun: 0.04,
+    arms: [
+      { arm: 'cold', runsOn: ['ci-router', '4cpu', 'volumes-off'], coldDisabledBy: 'volumes-repo-unlisted' },
+      { arm: 'warm', backend: 'ci-router-sticky-volume' },
+    ],
+  };
+  mutate?.(cfg);
+  return cfg;
+};
+const planRouter = (cfg) => planSlot(parseCohortConfig(cfg), { offering: 'ci-router-aws-ec2-4vcpu', slotIndex: 0, slotId: 'b1-20261209-03', editId: 'e07', routes });
+
+test('a router-side warm arm runs only with a documented cold-disable control on a distinct cold label', () => {
+  const p = planRouter(routerConfig());
+  assert.equal(p.arms[0].inputs.coldDisabledBy, 'volumes-repo-unlisted');
+  assert.equal(p.arms[1].inputs.coldDisabledBy, '');
+  assert.equal(p.arms[0].inputs.runsOn, '["ci-router","4cpu","volumes-off"]');
+  assert.equal(p.arms[1].inputs.runsOn, '["ci-router","4cpu"]');
+  assert.throws(() => planRouter(routerConfig((c) => { delete c.offerings[0].arms[0].coldDisabledBy; })), /coldDisabledBy/);
+  assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].arms[0].coldDisabledBy = 'pool-flag-off'; })), /coldDisabledBy/);
+  assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].arms[0].coldDisabledBy = 'made-up'; })), /coldDisabledBy/);
+  assert.throws(() => planRouter(routerConfig((c) => { delete c.offerings[0].arms[0].runsOn; })), /distinct/);
+  for (const [backend, control] of [['ci-router-stopped-pool', 'pool-flag-off'], ['ci-router-fork-warm', 'fork-flag-off'], ['ci-router-snapshot-resume', 'image-stock']]) {
+    const cfg = routerConfig((c) => { c.offerings[0].arms[1].backend = backend; c.offerings[0].arms[0].coldDisabledBy = control; });
+    assert.equal(planRouter(cfg).arms[0].inputs.coldDisabledBy, control);
+  }
+});
+
+test('a cache-step offering carries no cold-disable claim', () => {
+  const cfg = config();
+  cfg.offerings[0].arms[0].coldDisabledBy = 'volumes-repo-unlisted';
+  assert.throws(() => parseCohortConfig(cfg), /coldDisabledBy/);
 });
 
 // ---- the CLI

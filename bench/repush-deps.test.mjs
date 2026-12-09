@@ -76,6 +76,14 @@ test('node-deps work is a quick dependency check, not a build or a test run', ()
   const base = mkdtempSync(join(tmpdir(), 'deps-'));
   const r = sh(join(dir('node-deps'), 'work.sh'), [], { BENCH_DIR: base });
   assert.notEqual(r.status, 0);
+  // and it fails on the check itself, not on the missing environment: a tree that lacks its declared dependency
+  const tree = mkdtempSync(join(tmpdir(), 'deps-tree-'));
+  mkdirSync(join(tree, 'typescript'));
+  writeFileSync(join(tree, 'node-env.sh'), ':\n');
+  writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'broken', version: '1.0.0', devDependencies: { esbuild: '^0.27.4' } }));
+  const broken = sh(join(dir('node-deps'), 'work.sh'), [], { BENCH_DIR: tree });
+  assert.notEqual(broken.status, 0);
+  assert.doesNotMatch(String(broken.stderr), /node-env\.sh/);
 });
 
 test('the workflow, the in-job validation, the driver and the collector accept node-deps', () => {

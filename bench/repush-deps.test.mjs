@@ -36,6 +36,17 @@ test('the directory listings skip a repush-only workload and keep every other on
   assert.deepEqual([...readWorkloadIds(base)].sort(), ['a-one', 'b-two']);
 });
 
+test('the directory listings skip an internal-only workload (SYL-778)', () => {
+  const base = mkdtempSync(join(tmpdir(), 'wl-'));
+  for (const w of ['a-one', 'b-two', 'c-internal']) mkdirSync(join(base, w));
+  writeFileSync(join(base, 'c-internal', 'internal-only'), '');
+  assert.deepEqual(listWorkloads(base), ['a-one', 'b-two']);
+  assert.deepEqual([...readWorkloadIds(base)].sort(), ['a-one', 'b-two']);
+  assert.ok(existsSync(join(root, 'workloads', 'rust-sccache', 'internal-only')));
+  assert.ok(!('rust-sccache' in JSON.parse(readFileSync(join(root, 'suite.json'), 'utf8')).workloads));
+  assert.ok(!listWorkloads(join(root, 'workloads')).includes('rust-sccache'));
+});
+
 test('node-deps shares the checkout, the npm ci setup, the cache paths and the edit with node-typescript', () => {
   assert.equal(readFileSync(join(dir('node-deps'), 'cache-paths.txt'), 'utf8'), readFileSync(join(dir('node-typescript'), 'cache-paths.txt'), 'utf8'));
   for (const f of ['setup.sh', 'edit.sh']) {

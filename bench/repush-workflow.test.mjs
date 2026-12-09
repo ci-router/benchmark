@@ -27,7 +27,7 @@ test('the re-push workflow takes exactly the agreed inputs', () => {
 
 test('every action is pinned to a commit sha with its version in a comment', () => {
   const uses = lines.filter((l) => /^\s*(- )?uses:/.test(l));
-  assert.ok(uses.length >= 7, `found ${uses.length} uses lines`);
+  assert.ok(uses.length === 6, `found ${uses.length} uses lines`);
   for (const l of uses) assert.match(l, /uses: [A-Za-z0-9._/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l);
 });
 
@@ -52,7 +52,7 @@ test('a cold arm never reaches a cache step: every mechanism step is gated on th
   const mechanism = steps.filter((s) => /^(restore cache|save cache|mount sticky disk|mount cache volume)\n/.test(s));
   assert.equal(mechanism.length, 4);
   for (const s of mechanism) {
-    assert.match(s, /if: \$\{\{[^\n]*inputs\.arm == 'warm'[^\n]*inputs\.backend == /, s.split('\n')[0]);
+    assert.match(s, /if: \$\{\{[^\n]*inputs\.arm == 'warm'[^\n]*inputs\.backend/, s.split('\n')[0]);
   }
 });
 

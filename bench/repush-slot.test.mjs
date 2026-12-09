@@ -110,7 +110,7 @@ test('parseCohortConfig and planSlot refuse bad configurations', () => {
   bad((c) => { c.offerings[0].estimatedUsdPerRun = -1; }, /estimatedUsdPerRun/);
   bad((c) => { c.offerings[0].runsOn = 'ubuntu 24.04; rm -rf /'; }, /runsOn/);
   bad((c) => { c.offerings[0].route = 'unknown-route'; }, /not in routes\.json/, 'unknown-route');
-  bad(() => {}, /not enabled/, 'boat-2vcpu');
+  bad((c) => { c.offerings[0].route = 'boat-2vcpu'; }, /not enabled/, 'boat-2vcpu');
   bad(() => {}, /no offering/, 'nope');
 });
 
@@ -221,9 +221,7 @@ test('a failed measured arm is returned, never dropped, and the others still fin
 
 test('runSlot gives up, naming the arm, when GitHub never shows the dispatched run', async () => {
   const gh = fakeGitHub({ hide: () => true });
-  let t = 0;
-  const d = { ...deps(gh), now: () => (t += 20_000), timeoutMs: 60_000 };
-  await assert.rejects(() => runSlot(plan(), ctx, d), /could not find the run/);
+  await assert.rejects(() => runSlot(plan(), ctx, { ...deps(gh), timeoutMs: 5 }), /could not find the run/);
 });
 
 test('runSlot warns when the arms were not submitted within one minute', async () => {

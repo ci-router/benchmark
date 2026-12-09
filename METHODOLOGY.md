@@ -458,11 +458,15 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   differ between the two arms of a slot that run at the same time. The driver refuses
   a router-side warm arm without both. The workflow passes the control to the job,
   which records it in its artifact; the collector lists each slot's control in
-  `controls` of `repush-checks.json` and flags a router-side slot whose cold artifact
-  does not carry the matching one (`cold-disable-unproven`). The control is a claim
-  by whoever runs the slot about how the cold label is configured, which the
-  repository cannot inspect: the router's receipt for the cold job is the evidence
-  that settles it.
+  `controls` of `repush-checks.json`. The control alone is only a claim about how
+  the cold label is configured, which the repository cannot inspect, so the cold
+  run's own router receipt must back it: the receipt block of that mechanism must
+  say the mechanism did not run (a volume not restored, no pool claim, no fork
+  parent, no snapshot resume). The collector flags the slot
+  (`cold-disable-unproven`, with a `detail`) when the cold artifact does not carry
+  the matching control, when the cold receipt shows the mechanism on, and when the
+  cold run has no receipt or its block says nothing. The rows are kept; the slot is
+  not a paired delta until it is cleared.
 - A warm arm proves it reused something. The prime leaves the slot id in the cached
   directory and the measured arm checks it: `markerMatch`. A cache step also records
   `cache-hit`; every arm with a cache step, disk or volume records `restoreBytes`
@@ -540,7 +544,14 @@ USD cap counts every run of the slot, primes included, at the offering's
 timeout). Amounts are whole micro-dollars (at most six decimals), compared as
 integers, so rounding cannot slip under a cap. The driver also refuses a slot id that
 an earlier run of the workflow already used, so two invocations cannot share cache
-keys or run names. The driver refuses a plan above either cap, also in `--dry-run`, which
+keys or run names. A slot id is date-stamped and must not be reused: the prime writes
+the slot id as its marker, and the duplicate scan reads only the 300 most recent
+dispatched runs, so an old id is not guaranteed to be caught. If the one-minute
+window is missed, the arms already dispatched keep running and cannot be recalled;
+the driver then writes a `repush-slot-abandoned-v1` marker (the slot id, the arms
+planned, the run ids dispatched) to stderr and to `--out`, and the collector takes it
+with `--abandoned <file>` and flags the slot (`slot-abandoned`,
+`slot-fewer-arms-than-planned`) so it is never read as a valid slot. The driver refuses a plan above either cap, also in `--dry-run`, which
 prints the plan and writes nothing and needs no token. The token comes from the
 environment and is never printed. Artifacts are downloaded first (for example
 `gh run download <id> --dir artifacts/<id>`). The collector writes the rows in the

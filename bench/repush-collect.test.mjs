@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildRepushRows, deriveReuse, parseReceipts, readRepushArtifact, resolveVisibility } from './repush-collect.mjs';
+import { buildRepushRows, deriveReuse, parseAbandoned, parseReceipts, readRepushArtifact, resolveVisibility } from './repush-collect.mjs';
 import { jobName } from './repush-shared.mjs';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'repush-collect.mjs');
@@ -551,27 +551,75 @@ test('only attempt 1 is collected, and always as attempt 1', () => {
   assert.ok(later.checks.some((c) => c.check === 'refused-run' && /attempt 1/.test(c.detail)));
 });
 
-const routerSlot = (coldArtifact) => {
+const routerSlot = (coldArtifact, coldReceipt = { volume: { restored: false } }, backend = 'ci-router-sticky-volume', warmReceipt = { volume: { restored: true } }) => {
   const coldId = { cohort: 'B1', arm: 'cold', armOrder: 1, backend: null, route: 'ci-router-aws-ec2-4vcpu' };
-  const warmId = { cohort: 'B1', backend: 'ci-router-sticky-volume', route: 'ci-router-aws-ec2-4vcpu' };
+  const warmId = { cohort: 'B1', backend, route: 'ci-router-aws-ec2-4vcpu' };
   const cold = { ...artifactFor({ cohort: 'B1', arm: 'cold', armOrder: 1, backend: null, cacheKey: null, route: 'ci-router-aws-ec2-4vcpu', cache: { hit: null, restoreBytes: null, markerMatch: null } }), ...coldArtifact };
+  const list = [{ runId: 101, ...warmReceipt }];
+  if (coldReceipt) list.push({ runId: 100, ...coldReceipt });
   return build([run(100, { identity: coldId }), run(101, { identity: warmId })], {
     readArtifact: (path) => (path.includes('-cold-') ? cold : null),
-    receipts: parseReceipts({ receipts: [{ runId: 101, volume: { restored: true } }] }),
+    receipts: parseReceipts({ receipts: list }),
   });
 };
+const flagged = (r) => r.checks.filter((c) => c.check === 'cold-disable-unproven');
 
 test('a slot of a router-side mechanism records its cold-disable control, and is flagged without a matching one', () => {
   const ok = routerSlot({ coldDisabledBy: 'volumes-repo-unlisted' });
   assert.deepEqual(ok.controls, [{ slotId: 'a1-1', coldDisabledBy: 'volumes-repo-unlisted' }]);
-  assert.ok(!ok.checks.some((c) => c.check === 'cold-disable-unproven'));
+  assert.deepEqual(flagged(ok), []);
   for (const bad of [{ coldDisabledBy: null }, { coldDisabledBy: 'pool-flag-off' }]) {
     const r = routerSlot(bad);
-    assert.ok(r.checks.some((c) => c.check === 'cold-disable-unproven' && c.slotId === 'a1-1'), JSON.stringify(bad));
+    assert.ok(flagged(r).some((c) => c.slotId === 'a1-1'), JSON.stringify(bad));
     assert.equal(r.rows.length, 2, 'the rows are kept');
   }
   const cacheOnly = build([run(100, { identity: { arm: 'cold', armOrder: 1, backend: null } }), run(101)], {});
   assert.ok(!cacheOnly.checks.some((c) => c.check === 'cold-disable-unproven'));
+});
+
+test('the cold run\'s own receipt must show the mechanism off: a receipt that shows it on, or none, does not pass', () => {
+  const control = { coldDisabledBy: 'volumes-repo-unlisted' };
+  // the cold job restored a volume although its artifact claims the control
+  assert.deepEqual(flagged(routerSlot(control, { volume: { restored: true } })).map((c) => c.detail), ['cold-receipt-shows-mechanism-on']);
+  // no receipt for the cold run
+  assert.deepEqual(flagged(routerSlot(control, null)).map((c) => c.detail), ['cold-receipt-missing']);
+  // a receipt without the mechanism's block, or with a block that says nothing
+  assert.deepEqual(flagged(routerSlot(control, { cache: { upgraded: false, restoreBytes: null } })).map((c) => c.detail), ['cold-receipt-missing']);
+  assert.deepEqual(flagged(routerSlot(control, { volume: { restored: null } })).map((c) => c.detail), ['cold-receipt-missing']);
+  assert.deepEqual(flagged(routerSlot(control, { volume: { restored: false } })), []);
+  // the other mechanisms read the same way: an id on the cold run is the mechanism on, no id is off
+  const cases = [
+    ['ci-router-stopped-pool', 'pool-flag-off', { pool: { claimId: 'c-1' } }, { pool: { claimId: null } }, { pool: { claimId: 'c-2' } }],
+    ['ci-router-fork-warm', 'fork-flag-off', { fork: { parentId: 'p-1' } }, { fork: { parentId: null } }, { fork: { parentId: 'p-2' } }],
+    ['ci-router-snapshot-resume', 'image-stock', { snapshot: { resumed: true } }, { snapshot: { resumed: false } }, { snapshot: { resumed: true } }],
+  ];
+  for (const [backend, ctl, on, off, warm] of cases) {
+    assert.equal(flagged(routerSlot({ coldDisabledBy: ctl }, on, backend, warm)).length, 1, `${backend} on`);
+    assert.equal(flagged(routerSlot({ coldDisabledBy: ctl }, off, backend, warm)).length, 0, `${backend} off`);
+    assert.equal(flagged(routerSlot({ coldDisabledBy: ctl }, null, backend, warm)).length, 1, `${backend} none`);
+  }
+});
+
+// ---- abandoned slots
+
+test('parseAbandoned reads the driver\'s markers and ignores anything else', () => {
+  const marker = { schema: 'repush-slot-abandoned-v1', slotId: 'a1-1', cohort: 'A1', planned: 2, dispatched: [{ phase: 'measure', arm: 'cold', armOrder: 1, runId: 100 }], reason: 'one-minute-window' };
+  assert.deepEqual(parseAbandoned(marker), [{ slotId: 'a1-1', planned: 2, dispatched: [{ phase: 'measure', arm: 'cold', armOrder: 1, runId: 100 }] }]);
+  assert.equal(parseAbandoned([marker, { slotId: '../x' }, 'junk', null]).length, 1);
+  assert.deepEqual(parseAbandoned({ schema: 'other' }), []);
+  assert.deepEqual(parseAbandoned(null), []);
+});
+
+test('an abandoned slot is flagged, and a slot with fewer arms than planned says so, without dropping a row', () => {
+  const cold = run(100, { identity: { arm: 'cold', armOrder: 1, backend: null } });
+  const abandoned = [{ slotId: 'a1-1', planned: 2, dispatched: [{ phase: 'measure', arm: 'cold', armOrder: 1, runId: 100 }] }];
+  const r = build([cold], { abandoned });
+  assert.equal(r.rows.length, 1);
+  assert.ok(r.checks.some((c) => c.check === 'slot-abandoned' && c.slotId === 'a1-1'));
+  assert.ok(r.checks.some((c) => c.check === 'slot-fewer-arms-than-planned' && c.slotId === 'a1-1'));
+  const none = build([], { abandoned });
+  assert.ok(none.checks.some((c) => c.check === 'slot-abandoned'));
+  assert.ok(!build([cold, run(101)], {}).checks.some((c) => c.check === 'slot-abandoned'));
 });
 
 test('resolveVisibility takes the API flag, refuses a mismatch and fails closed when it cannot tell', () => {

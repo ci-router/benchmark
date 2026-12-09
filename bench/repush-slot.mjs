@@ -54,6 +54,9 @@ function isObject(v) {
 }
 
 // One label, or a list of up to five labels (a self-hosted runner group, for example).
+/** The labels of a runsOn value as a sorted list, so reordering or one-item lists cannot hide equality. */
+const labelsOf = (value) => [value].flat().sort();
+
 function runsOnOf(value, where) {
   const labels = Array.isArray(value) ? value : [value];
   if (labels.length < 1 || labels.length > 5 || labels.some((l) => typeof l !== 'string' || !RUNS_ON_RE.test(l))) fail(`${where}: bad runsOn`);
@@ -110,7 +113,7 @@ export function parseCohortConfig(raw) {
     if (routerSide.length === 0 && cold.coldDisabledBy !== null) fail(`${where}: coldDisabledBy only applies next to a router-side warm arm`);
     for (const w of routerSide) {
       if (cold.coldDisabledBy !== COLD_CONTROLS[w.backend]) fail(`${where}: the cold arm needs coldDisabledBy "${COLD_CONTROLS[w.backend]}" for ${w.backend}`);
-      if (JSON.stringify(cold.runsOn) === JSON.stringify(w.runsOn)) fail(`${where}: the cold arm needs a runsOn distinct from the ${w.backend} arm, so the control can differ per arm`);
+      if (JSON.stringify(labelsOf(cold.runsOn)) === JSON.stringify(labelsOf(w.runsOn))) fail(`${where}: the cold arm needs a runsOn distinct from the ${w.backend} arm, so the control can differ per arm`);
     }
     return { route: o.route, routed: o.routed === true, runsOn, estimatedMicroUsdPerRun: microPerRun, arms };
   });
@@ -228,7 +231,7 @@ const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Prime, dispatch, wait. `deps` is injectable for tests:
- * { fetchFn, sleep, now, pollMs, timeoutMs }. Returns { slotId, runs, windowSeconds, warnings }.
+ * { fetchFn, sleep, now, pollMs, timeoutMs }. Returns { slotId, cohort, runs, windowSeconds }.
  * A failed prime throws before any measured arm is sent; a failed measured arm is returned.
  */
 export async function runSlot(plan, ctx, deps = {}) {
@@ -324,10 +327,20 @@ export async function runSlot(plan, ctx, deps = {}) {
     const known = [];
     for (const sent of sentArms) known.push(sent.runId ?? (await locate(sent).catch(() => null)));
     const names = sentArms.map((sent, i) => `${sent.phase} ${sent.arm} ${sent.armOrder}${known[i] ? ` run ${known[i]}` : ''}`).join(', ');
-    fail(
+    const err = new Error(
       `the arms were not submitted within one minute (${why}); ` +
         `${dispatchedAll ? 'all arms were dispatched, discard this slot' : 'no further arm was dispatched'}; dispatched: ${names}`,
     );
+    // What is already running cannot be recalled: leave a record of it, so the slot is never mistaken for a valid one.
+    err.abandoned = {
+      schema: 'repush-slot-abandoned-v1',
+      slotId: plan.slotId,
+      cohort: plan.cohort,
+      planned: plan.arms.length,
+      reason: 'one-minute-window',
+      dispatched: sentArms.map((sent, i) => ({ phase: sent.phase, arm: sent.arm, armOrder: sent.armOrder, runId: known[i] ?? null })),
+    };
+    throw err;
   };
   for (const arm of plan.arms) {
     if (sentArms.length > 0 && now() - sentArms[0].sentAt > WINDOW_SECONDS * 1000) await outOfWindow('the window passed before the next arm', false);
@@ -367,7 +380,7 @@ function describePlan(plan, caps, dry) {
   return lines.join('\n');
 }
 
-export async function main(argv, env, out = (s) => process.stdout.write(s), errOut = (s) => process.stderr.write(s)) {
+export async function main(argv, env, out = (s) => process.stdout.write(s), errOut = (s) => process.stderr.write(s), deps = {}) {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const dry = argv.includes('--dry-run');
   const configPath = arg(argv, 'config');
@@ -394,10 +407,20 @@ export async function main(argv, env, out = (s) => process.stdout.write(s), errO
   if (!/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[A-Za-z0-9._/-]*)?$/.test(apiUrl)) fail('GITHUB_API_URL is not an https URL');
   const minutes = arg(argv, 'timeout-minutes');
   if (minutes !== undefined && !/^[1-9][0-9]{0,3}$/.test(minutes)) fail('--timeout-minutes must be an integer');
-  const result = await runSlot(plan, { apiUrl, token, repo: plan.repository, ref: plan.ref, workflow: plan.workflow }, minutes ? { timeoutMs: Number(minutes) * 60_000 } : {});
+  const outFile = arg(argv, 'out');
+  let result;
+  try {
+    result = await runSlot(plan, { apiUrl, token, repo: plan.repository, ref: plan.ref, workflow: plan.workflow }, { ...(minutes ? { timeoutMs: Number(minutes) * 60_000 } : {}), ...deps });
+  } catch (err) {
+    if (err.abandoned) {
+      const text = `${JSON.stringify(err.abandoned)}\n`;
+      errOut(`repush-slot: slot abandoned: ${text}`);
+      if (outFile) writeFileSync(outFile, `${JSON.stringify(err.abandoned, null, 2)}\n`);
+    }
+    throw err;
+  }
   const text = `${JSON.stringify(result, null, 2)}\n`;
   out(text);
-  const outFile = arg(argv, 'out');
   if (outFile) writeFileSync(outFile, text);
 }
 

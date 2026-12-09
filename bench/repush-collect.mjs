@@ -10,7 +10,7 @@
 //
 // Usage (environment: GITHUB_TOKEN, GITHUB_API_URL optional, GITHUB_REPOSITORY optional):
 //   node bench/repush-collect.mjs --runs <id,id,...> --artifacts <dir> --out <dir> \
-//     [--receipts <file>] [--repo owner/name] [--visibility public|private]
+//     [--receipts <file>] [--abandoned <marker.json>] [--repo owner/name] [--visibility public|private]
 // The visibility comes from the repository's own private flag; --visibility must agree with it and is
 // required only when the flag cannot be read.
 // Artifacts: download each run first, for example `gh run download <id> --dir <dir>/<id>`. The files
@@ -130,10 +130,52 @@ export function parseReceipts(raw) {
   return map;
 }
 
+/** The driver's abandoned-slot markers (one object or a list), known fields only. */
+export function parseAbandoned(raw) {
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out = [];
+  for (const m of list.slice(0, 200)) {
+    if (!obj(m) || m.schema !== 'repush-slot-abandoned-v1') continue;
+    if (typeof m.slotId !== 'string' || !SLOT_ID_RE.test(m.slotId)) continue;
+    const planned = int(m.planned, 1, MAX_ARM_ORDER);
+    if (planned === null) continue;
+    const dispatched = (Array.isArray(m.dispatched) ? m.dispatched : []).slice(0, MAX_ARM_ORDER).flatMap((d) =>
+      obj(d) && ARMS.includes(d.arm) && ['prime', 'measure'].includes(d.phase) && int(d.armOrder, 1, MAX_ARM_ORDER) !== null
+        ? [{ phase: d.phase, arm: d.arm, armOrder: d.armOrder, runId: Number.isSafeInteger(d.runId) && d.runId > 0 ? d.runId : null }]
+        : [],
+    );
+    out.push({ slotId: m.slotId, planned, dispatched });
+  }
+  return out;
+}
+
+export function readAbandonedFile(path) {
+  const st = lstatSync(path);
+  if (!st.isFile() || st.size > 64 * 1024) throw new Error('abandoned file is not a regular file under 64 KB');
+  return parseAbandoned(JSON.parse(readFileSync(path, 'utf8')));
+}
+
 export function readReceiptsFile(path) {
   const st = lstatSync(path);
   if (!st.isFile() || st.size > MAX_RECEIPTS_BYTES) throw new Error('receipts file is not a regular file under 1 MB');
   return parseReceipts(JSON.parse(readFileSync(path, 'utf8')));
+}
+
+// What each router-side mechanism's receipt block says. For a pool or a fork a block with no id is a "no";
+// for a volume or a snapshot a block with no answer is "cannot tell".
+const RECEIPT_BLOCKS = {
+  'ci-router-sticky-volume': { name: 'volume', key: 'restored', nullMeansNo: false, on: (b) => b.restored === true, evidence: 'receipt.volume.restored', no: 'volume-not-restored' },
+  'ci-router-stopped-pool': { name: 'pool', key: 'claimId', nullMeansNo: true, on: (b) => b.claimId !== null, evidence: 'pool.claim', no: 'no-pool-claim' },
+  'ci-router-fork-warm': { name: 'fork', key: 'parentId', nullMeansNo: true, on: (b) => b.parentId !== null, evidence: 'fork.parent', no: 'no-fork-parent' },
+  'ci-router-snapshot-resume': { name: 'snapshot', key: 'resumed', nullMeansNo: false, on: (b) => b.resumed === true, evidence: 'snapshot.resumed', no: 'snapshot-not-resumed' },
+};
+
+/** true when the receipt says the mechanism ran, false when it says it did not, null when it says nothing. */
+function receiptVerdict(backend, receipt) {
+  const t = RECEIPT_BLOCKS[backend];
+  const b = receipt?.[t.name] ?? null;
+  if (b === null || (!t.nullMeansNo && b[t.key] === null)) return null;
+  return t.on(b);
 }
 
 const unproven = (reason) => ({ status: 'unproven', evidence: [], reason });
@@ -162,14 +204,6 @@ export function deriveReuse(input) {
 
 function mechanismReuse({ backend, artifact, receipt }) {
   const cache = artifact?.cache ?? null;
-  // A receipt block says yes, says no, or says nothing. For a pool or a fork, a block with no id is a
-  // "no"; for a volume or a snapshot, a block with no answer is "cannot tell".
-  const block = (name, key, nullMeansNo, isYes, evidence, noReason) => {
-    if (!receipt) return unproven('no-receipt');
-    const b = receipt[name] ?? null;
-    if (b === null || (!nullMeansNo && b[key] === null)) return unproven(`receipt-without-${name}`);
-    return isYes(b) ? proven([evidence]) : fallback(noReason);
-  };
   switch (backend) {
     case 'ci-router-geo-cache': {
       const upgraded = receipt?.cache?.upgraded ?? null;
@@ -202,16 +236,14 @@ function mechanismReuse({ backend, artifact, receipt }) {
       }
       return unproven('restore-bytes-unknown');
     }
-    case 'ci-router-sticky-volume':
-      return block('volume', 'restored', false, (b) => b.restored === true, 'receipt.volume.restored', 'volume-not-restored');
-    case 'ci-router-stopped-pool':
-      return block('pool', 'claimId', true, (b) => b.claimId !== null, 'pool.claim', 'no-pool-claim');
-    case 'ci-router-fork-warm':
-      return block('fork', 'parentId', true, (b) => b.parentId !== null, 'fork.parent', 'no-fork-parent');
-    case 'ci-router-snapshot-resume':
-      return block('snapshot', 'resumed', false, (b) => b.resumed === true, 'snapshot.resumed', 'snapshot-not-resumed');
-    default:
-      return unproven('unknown-backend');
+    default: {
+      const t = RECEIPT_BLOCKS[backend];
+      if (!t) return unproven('unknown-backend');
+      if (!receipt) return unproven('no-receipt');
+      const verdict = receiptVerdict(backend, receipt);
+      if (verdict === null) return unproven(`receipt-without-${t.name}`);
+      return verdict ? proven([t.evidence]) : fallback(t.no);
+    }
   }
 }
 
@@ -386,12 +418,23 @@ export function buildRepushRows(runs, ctx) {
     }
     const cold = coldBy.get(`${group[0].cohort} ${slotId} cold`) ?? null;
     if (cold !== null) controls.push({ slotId, coldDisabledBy: cold });
+    // A router-side warm arm is only a paired delta if the cold arm provably ran without the mechanism: the
+    // control it names, and its own receipt saying the mechanism did not run. Silence is not a proof.
+    const coldRow = group.find((x) => x.arm === 'cold');
     for (const r of group.filter((x) => x.arm === 'warm' && ROUTER_SIDE_BACKENDS.includes(x.cacheBackend))) {
-      if (cold !== COLD_CONTROLS[r.cacheBackend]) flag('cold-disable-unproven', { slotId, runId: r.runId });
+      if (!coldRow) continue;
+      if (cold !== COLD_CONTROLS[r.cacheBackend]) flag('cold-disable-unproven', { slotId, runId: coldRow.runId, detail: 'control-not-recorded' });
+      const verdict = receiptVerdict(r.cacheBackend, receipts.get(coldRow.runId) ?? null);
+      if (verdict === true) flag('cold-disable-unproven', { slotId, runId: coldRow.runId, detail: 'cold-receipt-shows-mechanism-on' });
+      else if (verdict === null) flag('cold-disable-unproven', { slotId, runId: coldRow.runId, detail: 'cold-receipt-missing' });
     }
     const started = group.filter((r) => r.jobStartedAt !== null);
     const inverted = started.some((a) => started.some((b) => a.armOrder < b.armOrder && Date.parse(a.jobStartedAt) > Date.parse(b.jobStartedAt)));
     if (inverted) flag('slot-order-mismatch', { slotId });
+  }
+  for (const a of ctx.abandoned ?? []) {
+    flag('slot-abandoned', { slotId: a.slotId, planned: a.planned, dispatched: a.dispatched });
+    if (rows.filter((r) => r.slotId === a.slotId).length < a.planned) flag('slot-fewer-arms-than-planned', { slotId: a.slotId, planned: a.planned });
   }
   return { rows, checks, controls };
 }
@@ -463,6 +506,8 @@ export async function main(argv, env, deps = {}) {
   const outDir = arg(argv, 'out') ?? 'out';
   const receiptsPath = arg(argv, 'receipts');
   const receipts = receiptsPath ? readReceiptsFile(receiptsPath) : new Map();
+  const abandonedPath = arg(argv, 'abandoned');
+  const abandoned = abandonedPath ? readAbandonedFile(abandonedPath) : [];
   const suite = readSuiteVersion(join(root, 'suite.json'));
 
   const api = { apiUrl, token: env.GITHUB_TOKEN, repo };
@@ -473,7 +518,7 @@ export async function main(argv, env, deps = {}) {
     const jobs = await fetchJobs({ ...api, runId, attempt: 1 }, fetchFn);
     runs.push({ run, jobs });
   }
-  const { rows, checks, controls } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });
+  const { rows, checks, controls } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, abandoned, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });
   process.stderr.write(`repush-collect: ${rows.length} rows, ${checks.length} checks from ${runs.length} runs\n`);
 
   mkdirSync(outDir, { recursive: true });

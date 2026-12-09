@@ -337,10 +337,40 @@ test('a router-side warm arm runs only with a documented cold-disable control on
   assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].arms[0].coldDisabledBy = 'pool-flag-off'; })), /coldDisabledBy/);
   assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].arms[0].coldDisabledBy = 'made-up'; })), /coldDisabledBy/);
   assert.throws(() => planRouter(routerConfig((c) => { delete c.offerings[0].arms[0].runsOn; })), /distinct/);
+  // the same labels in another order, or as a string and a one-item list, are the same labels
+  assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].arms[0].runsOn = ['4cpu', 'ci-router']; })), /distinct/);
+  assert.throws(() => planRouter(routerConfig((c) => { c.offerings[0].runsOn = 'ci-router'; c.offerings[0].arms[0].runsOn = ['ci-router']; })), /distinct/);
   for (const [backend, control] of [['ci-router-stopped-pool', 'pool-flag-off'], ['ci-router-fork-warm', 'fork-flag-off'], ['ci-router-snapshot-resume', 'image-stock']]) {
     const cfg = routerConfig((c) => { c.offerings[0].arms[1].backend = backend; c.offerings[0].arms[0].coldDisabledBy = control; });
     assert.equal(planRouter(cfg).arms[0].inputs.coldDisabledBy, control);
   }
+});
+
+test('a window abort leaves a marker naming the arms that were dispatched, in stderr and in --out', async () => {
+  const { main } = await import('./repush-slot.mjs');
+  const { readFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'abandon-'));
+  const cfg = join(dir, 'cohort.json');
+  writeFileSync(cfg, JSON.stringify(config()));
+  const outFile = join(dir, 'slot.json');
+  const gh = fakeGitHub();
+  let t = 0;
+  const errs = [];
+  await assert.rejects(
+    () => main(['--config', cfg, '--offering', 'github-hosted-4vcpu', '--slot-index', '0', '--slot-id', 'a1-1', '--edit-id', 'e1', '--max-arms', '5', '--max-usd', '5', '--out', outFile], { GITHUB_TOKEN: 'tok' }, () => {}, (e) => errs.push(e), { fetchFn: gh.fetchFn, sleep: async () => {}, now: () => (t += 40_000), pollMs: 1 }),
+    /one minute/,
+  );
+  const marker = JSON.parse(readFileSync(outFile, 'utf8'));
+  assert.deepEqual(marker, {
+    schema: 'repush-slot-abandoned-v1',
+    slotId: 'a1-1',
+    cohort: 'A1',
+    planned: 2,
+    reason: 'one-minute-window',
+    dispatched: [{ phase: 'measure', arm: 'cold', armOrder: 1, runId: 9001 }],
+  });
+  assert.ok(errs.join('').includes('"slot abandoned"') || errs.join('').includes('repush-slot-abandoned-v1'));
+  assert.ok(!JSON.stringify(marker).includes('tok'));
 });
 
 test('a cache-step offering carries no cold-disable claim', () => {

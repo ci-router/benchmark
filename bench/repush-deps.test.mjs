@@ -82,8 +82,8 @@ test('node-deps work is a quick dependency check, not a build or a test run', ()
   writeFileSync(join(tree, 'node-env.sh'), ':\n');
   writeFileSync(join(tree, 'typescript', 'package.json'), JSON.stringify({ name: 'broken', version: '1.0.0', devDependencies: { esbuild: '^0.27.4' } }));
   const broken = sh(join(dir('node-deps'), 'work.sh'), [], { BENCH_DIR: tree });
-  assert.notEqual(broken.status, 0);
-  assert.doesNotMatch(String(broken.stderr), /node-env\.sh/);
+  assert.equal(broken.status, 1);
+  assert.match(String(broken.stderr), /missing|ELSPROBLEMS|invalid/i);
 });
 
 test('the workflow, the in-job validation, the driver and the collector accept node-deps', () => {

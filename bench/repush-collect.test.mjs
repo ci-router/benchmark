@@ -370,6 +370,7 @@ test('a row with no artifact takes its workload from the other arm of the slot, 
   assert.ok(onlyWarm.checks.some((c) => c.check === 'slot-workload-inferred' && c.runId === 100));
   const none = build([cold(), run(101)], { readArtifact: () => null });
   assert.deepEqual(none.rows.map((r) => r.workload), [null, null]);
+  assert.ok(none.checks.some((c) => c.check === 'slot-workload-unknown'));
   const coldTs = artifactFor({ ...coldId, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null, ours: null } });
   const mixed = build([cold(), run(101)], { readArtifact: (p) => (p.includes('-warm-') ? warmDeps : coldTs) });
   assert.ok(mixed.checks.some((c) => c.check === 'slot-workload-mismatch'));
@@ -448,7 +449,8 @@ test('cold-vs-warm verification: a warm cache key must carry the slot id', () =>
 test('slot checks: a slot needs a cold and a warm arm, one edit, one arm of each order, in the declared start order', () => {
   const cold = (extra = {}) => run(100, { identity: { arm: 'cold', armOrder: 1, backend: null }, jobs: [job(100, { arm: 'cold', armOrder: 1, backend: null, ...extra })] });
   const warm = run(101);
-  const clean = build([cold(), warm], { readArtifact: () => null });
+  const coldArtifact = artifactFor({ arm: 'cold', armOrder: 1, backend: null, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null, ours: null } });
+  const clean = build([cold(), warm], { readArtifact: (p) => (p.includes('-warm-') ? artifactFor() : coldArtifact) });
   assert.deepEqual(clean.checks.filter((c) => c.check.startsWith('slot-')), []);
   assert.ok(build([warm], {}).checks.some((c) => c.check === 'slot-missing-cold'));
   assert.ok(build([cold()], {}).checks.some((c) => c.check === 'slot-missing-warm'));

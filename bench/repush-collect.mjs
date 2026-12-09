@@ -11,6 +11,8 @@
 // Usage (environment: GITHUB_TOKEN, GITHUB_API_URL optional, GITHUB_REPOSITORY optional):
 //   node bench/repush-collect.mjs --runs <id,id,...> --artifacts <dir> --out <dir> \
 //     [--receipts <file>] [--repo owner/name] [--visibility public|private]
+// The visibility comes from the repository's own private flag; --visibility must agree with it and is
+// required only when the flag cannot be read.
 // Artifacts: download each run first, for example `gh run download <id> --dir <dir>/<id>`. The files
 // are read from <dir>/<id>/<artifact name>/ (or <dir>/<id>/ when GitHub flattened a single artifact).
 // Writes, in the layout the publication reads: a public repository's rows to
@@ -25,15 +27,18 @@ import { CONCLUSIONS, fetchJobs, readFingerprintFile, readSuiteVersion, secondsB
 import {
   ARMS,
   COHORT_RE,
+  COLD_CONTROLS,
   DIRECT_BACKENDS,
   DIRECT_COHORT,
   EDIT_ID_RE,
   ID_RE,
   MAX_ARM_ORDER,
+  ROUTER_SIDE_BACKENDS,
   SLOT_ID_RE,
   WARM_BACKENDS,
   WORKLOADS,
   artifactName,
+  cacheKey,
   parseRepushName,
 } from './repush-shared.mjs';
 
@@ -84,6 +89,7 @@ export function readRepushArtifact(path) {
       route: raw.route,
       workload: raw.workload,
       cacheKey: token(raw.cacheKey),
+      coldDisabledBy: Object.values(COLD_CONTROLS).includes(raw.coldDisabledBy) ? raw.coldDisabledBy : null,
       timings: {
         restoreSeconds: seconds(t.restoreSeconds),
         setupSeconds: seconds(t.setupSeconds),
@@ -145,9 +151,16 @@ function negativeCache(cache) {
  * Whether a warm arm really reused something. A positive proof, a positive observation of
  * non-reuse (fallback) and "cannot tell" (unproven) are three different answers.
  */
-export function deriveReuse({ arm, backend, conclusion, artifact, receipt }) {
-  if (arm === 'cold') return unproven(null);
-  if (conclusion !== 'success') return unproven(`job-${conclusion ?? 'unknown'}`);
+export function deriveReuse(input) {
+  if (input.arm === 'cold') return unproven(null);
+  const reuse = mechanismReuse(input);
+  // What the job recorded before it failed still counts: a miss is a fallback whatever happened after it.
+  if (reuse.status === 'fallback') return reuse;
+  if (input.conclusion !== 'success') return unproven(`job-${input.conclusion ?? 'unknown'}`);
+  return reuse;
+}
+
+function mechanismReuse({ backend, artifact, receipt }) {
   const cache = artifact?.cache ?? null;
   // A receipt block says yes, says no, or says nothing. For a pool or a fork, a block with no id is a
   // "no"; for a volume or a snapshot, a block with no answer is "cannot tell".
@@ -232,6 +245,8 @@ export function buildRepushRows(runs, ctx) {
   const receipts = ctx.receipts ?? new Map();
   const rows = [];
   const checks = [];
+  const controls = [];
+  const coldBy = new Map();
   const flag = (check, extra = {}) => checks.push({ check, ...extra });
 
   for (const { run, jobs } of runs) {
@@ -260,7 +275,6 @@ export function buildRepushRows(runs, ctx) {
       continue;
     }
     const runIdentity = parseRepushName(run.display_title);
-    const attempt = Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0 ? run.run_attempt : 1;
 
     for (const job of Array.isArray(jobs) ? jobs : []) {
       if (!job || typeof job !== 'object' || typeof job.name !== 'string' || !job.name.startsWith('repush ')) continue;
@@ -270,6 +284,11 @@ export function buildRepushRows(runs, ctx) {
         continue;
       }
       if (id.phase !== 'measure') continue;
+      // Paid work happens on attempt 1 only; the jobs handed in must be that attempt, whatever the run's latest is.
+      if ((job.run_attempt ?? 1) !== 1) {
+        refuse('the job is not from attempt 1');
+        continue;
+      }
       if (job.run_id !== run.id || !runIdentity || !(runIdentity.phase === id.phase && sameIdentity(runIdentity, id))) {
         refuse('the job does not belong to this run title');
         continue;
@@ -295,14 +314,16 @@ export function buildRepushRows(runs, ctx) {
       if (!warm) {
         if (MECHANISM_STEPS.some((n) => stepConclusionRan(job.steps, n))) flag('cold-arm-ran-cache-step', { runId: run.id, slotId: id.slotId });
         if (artifact?.cacheKey) flag('cold-arm-has-cache-key', { runId: run.id, slotId: id.slotId });
-      } else if (artifact?.cacheKey && !artifact.cacheKey.includes(id.slotId)) {
-        flag('cache-key-not-slot-unique', { runId: run.id, slotId: id.slotId });
+      } else if (artifact) {
+        if (artifact.cacheKey && !artifact.cacheKey.includes(id.slotId)) flag('cache-key-not-slot-unique', { runId: run.id, slotId: id.slotId });
+        if (artifact.cacheKey !== cacheKey({ slotId: id.slotId, backend: id.backend, workload: artifact.workload })) flag('cache-key-mismatch', { runId: run.id, slotId: id.slotId });
       }
       if (warm && DIRECT_BACKENDS.includes(id.backend) && id.cohort !== DIRECT_COHORT) flag('direct-backend-outside-a1', { runId: run.id, slotId: id.slotId });
 
       const restoreApi = warm ? oneStepSeconds(job.steps, RESTORE_STEPS) : null;
       const saveApi = warm ? oneStepSeconds(job.steps, SAVE_STEPS) : null;
       const restoreBytesRaw = warm ? (artifact?.cache.restoreBytes ?? receipt?.cache?.restoreBytes ?? null) : null;
+      coldBy.set(`${id.cohort} ${id.slotId} ${id.arm}`, artifact?.coldDisabledBy ?? null);
       const row = {
         suite: ctx.suite,
         scenario: 'repush',
@@ -323,8 +344,8 @@ export function buildRepushRows(runs, ctx) {
               runUrl: null,
               runRef: { actionsRepository: ctx.repo, visibility: 'private', evidence: 'redacted-run' },
             }
-          : { runUrl: `https://github.com/${ctx.repo}/actions/runs/${run.id}/attempts/${attempt}` }),
-        attempt,
+          : { runUrl: `https://github.com/${ctx.repo}/actions/runs/${run.id}/attempts/1` }),
+        attempt: 1,
         conclusion,
         jobCreatedAt: toIso(job.created_at),
         jobStartedAt: toIso(job.started_at),
@@ -363,11 +384,16 @@ export function buildRepushRows(runs, ctx) {
     if (new Set(group.map((r) => `${r.arm} ${r.cacheBackend}`)).size < group.length || new Set(group.map((r) => r.armOrder)).size < group.length) {
       flag('slot-duplicate-arm', { slotId });
     }
+    const cold = coldBy.get(`${group[0].cohort} ${slotId} cold`) ?? null;
+    if (cold !== null) controls.push({ slotId, coldDisabledBy: cold });
+    for (const r of group.filter((x) => x.arm === 'warm' && ROUTER_SIDE_BACKENDS.includes(x.cacheBackend))) {
+      if (cold !== COLD_CONTROLS[r.cacheBackend]) flag('cold-disable-unproven', { slotId, runId: r.runId });
+    }
     const started = group.filter((r) => r.jobStartedAt !== null);
     const inverted = started.some((a) => started.some((b) => a.armOrder < b.armOrder && Date.parse(a.jobStartedAt) > Date.parse(b.jobStartedAt)));
     if (inverted) flag('slot-order-mismatch', { slotId });
   }
-  return { rows, checks };
+  return { rows, checks, controls };
 }
 
 function arg(argv, name) {
@@ -393,12 +419,41 @@ async function fetchRun({ apiUrl, token: tok, repo }, runId, fetchFn = fetch) {
   return res.json();
 }
 
+/**
+ * The visibility rows are written for. The repository's own flag decides; an explicit --visibility must agree
+ * with it. When the flag cannot be read, an explicit value is required: no default may call a private repository public.
+ */
+export function resolveVisibility({ explicit, apiPrivate }) {
+  if (explicit !== undefined && explicit !== 'public' && explicit !== 'private') throw new Error('--visibility must be public or private');
+  if (apiPrivate === true || apiPrivate === false) {
+    const actual = apiPrivate ? 'private' : 'public';
+    if (explicit !== undefined && explicit !== actual) throw new Error(`--visibility ${explicit} does not match the repository, which is ${actual} (mismatch)`);
+    return actual;
+  }
+  if (explicit === undefined) throw new Error("--visibility is required: the repository's visibility could not be read");
+  return explicit;
+}
+
+async function fetchRepoPrivate({ apiUrl, token: tok, repo }, fetchFn) {
+  try {
+    const res = await fetchFn(`${apiUrl}/repos/${repo}`, {
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${tok}`, 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'ci-benchmark-repush-collect' },
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    if (typeof body?.full_name !== 'string' || body.full_name.toLowerCase() !== repo.toLowerCase()) return null;
+    return typeof body.private === 'boolean' ? body.private : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function main(argv, env, deps = {}) {
   const fetchFn = deps.fetchFn ?? fetch;
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const runIds = parseRunIds(arg(argv, 'runs'));
-  const visibility = arg(argv, 'visibility') ?? 'public';
-  if (visibility !== 'public' && visibility !== 'private') throw new Error('--visibility must be public or private');
+  const explicitVisibility = arg(argv, 'visibility');
+  if (explicitVisibility !== undefined && explicitVisibility !== 'public' && explicitVisibility !== 'private') throw new Error('--visibility must be public or private');
   const repo = arg(argv, 'repo') ?? env.GITHUB_REPOSITORY ?? 'ci-router/benchmark';
   if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) throw new Error('--repo is not owner/name');
   const apiUrl = (env.GITHUB_API_URL ?? 'https://api.github.com').replace(/\/$/, '');
@@ -411,13 +466,14 @@ export async function main(argv, env, deps = {}) {
   const suite = readSuiteVersion(join(root, 'suite.json'));
 
   const api = { apiUrl, token: env.GITHUB_TOKEN, repo };
+  const visibility = resolveVisibility({ explicit: explicitVisibility, apiPrivate: await fetchRepoPrivate(api, fetchFn) });
   const runs = [];
   for (const runId of runIds) {
     const run = await fetchRun(api, runId, fetchFn);
     const jobs = await fetchJobs({ ...api, runId, attempt: 1 }, fetchFn);
     runs.push({ run, jobs });
   }
-  const { rows, checks } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });
+  const { rows, checks, controls } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });
   process.stderr.write(`repush-collect: ${rows.length} rows, ${checks.length} checks from ${runs.length} runs\n`);
 
   mkdirSync(outDir, { recursive: true });
@@ -435,7 +491,7 @@ export async function main(argv, env, deps = {}) {
     if (byRun.size > 0) mkdirSync(dir, { recursive: true });
     for (const [name, list] of byRun) writeFileSync(join(dir, `${name}.jsonl`), lines(list));
   }
-  writeFileSync(join(outDir, 'repush-checks.json'), `${JSON.stringify({ suite, repo, visibility, runs: runIds, checks }, null, 2)}\n`);
+  writeFileSync(join(outDir, 'repush-checks.json'), `${JSON.stringify({ suite, repo, visibility, runs: runIds, checks, controls }, null, 2)}\n`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

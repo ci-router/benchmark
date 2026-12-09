@@ -60,6 +60,11 @@ on:
         type: choice
         options:
           - node-typescript
+      coldDisabledBy:
+        description: Cold arm of a router-side mechanism only, the control that turns it off (see METHODOLOGY.md)
+        required: false
+        default: ''
+        type: string
 
 permissions: {}
 
@@ -70,7 +75,10 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ${{ fromJSON(inputs.runsOn) }}
     timeout-minutes: 30
-    permissions: {}
+    # Read access to this repository's contents, for checkout alone, so a private copy can run.
+    # Every other scope stays none and the credential is not persisted (see METHODOLOGY.md).
+    permissions:
+      contents: read
     env:
       PHASE: ${{ inputs.phase }}
       COHORT: ${{ inputs.cohort }}
@@ -81,6 +89,7 @@ jobs:
       EDIT_ID: ${{ inputs.editId }}
       ROUTE: ${{ inputs.route }}
       WORKLOAD: ${{ inputs.workload }}
+      COLD_DISABLED_BY: ${{ inputs.coldDisabledBy }}
       REPUSH_OUT: repush-out
     steps:
       - name: checkout

@@ -13,7 +13,7 @@ out=${REPUSH_OUT:-repush-out}
 
 our_backends="ci-router-geo-cache ci-router-sticky-volume ci-router-fork-warm ci-router-stopped-pool ci-router-snapshot-resume"
 direct_backends="github-actions-cache depot-cache blacksmith-sticky-disk namespace-cache-volume"
-cache_step_backends="ci-router-geo-cache github-actions-cache depot-cache blacksmith-sticky-disk namespace-cache-volume"
+cold_controls="volumes-repo-unlisted fork-flag-off pool-flag-off image-stock"
 
 bad() {
   echo "bad $1" >&2
@@ -35,6 +35,10 @@ validate() {
   else
     in_list "${BACKEND:-}" "$our_backends $direct_backends" || bad BACKEND
     if in_list "$BACKEND" "$direct_backends"; then [ "${COHORT:-}" = A1 ] || bad COHORT; fi
+  fi
+  if [ -n "${COLD_DISABLED_BY:-}" ]; then
+    [ "$ARM" = cold ] || bad COLD_DISABLED_BY
+    in_list "$COLD_DISABLED_BY" "$cold_controls" || bad COLD_DISABLED_BY
   fi
   printf '%s' "${SLOT_ID:-}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,39}$' || bad SLOT_ID
   printf '%s' "${EDIT_ID:-}" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$' || bad EDIT_ID
@@ -80,12 +84,18 @@ finish() {
   fi
   backend=null
   key=null
+  cold_by=null
   if [ "$ARM" = warm ]; then
     backend="\"$BACKEND\""
-    if in_list "$BACKEND" "$cache_step_backends"; then key="\"repush-$SLOT_ID-$BACKEND-$WORKLOAD\""; fi
+    case "$BACKEND" in
+      ci-router-geo-cache | github-actions-cache | depot-cache) key="\"repush-$SLOT_ID-$BACKEND-$WORKLOAD\"" ;;
+      blacksmith-sticky-disk) key="\"repush-$SLOT_ID-$WORKLOAD\"" ;;
+    esac
+  elif [ -n "${COLD_DISABLED_BY:-}" ]; then
+    cold_by="\"$COLD_DISABLED_BY\""
   fi
-  printf '{"schema":"repush-arm-v1","phase":"%s","cohort":"%s","slotId":"%s","arm":"%s","armOrder":%s,"backend":%s,"editId":"%s","route":"%s","workload":"%s","cacheKey":%s,"timings":%s,"cache":{"hit":%s,"restoreBytes":%s,"markerMatch":%s}}\n' \
-    "$PHASE" "$COHORT" "$SLOT_ID" "$ARM" "$ARM_ORDER" "$backend" "$EDIT_ID" "$ROUTE" "$WORKLOAD" "$key" "$timings" "$hit" "$bytes" "$match" >"$out/repush.json"
+  printf '{"schema":"repush-arm-v1","phase":"%s","cohort":"%s","slotId":"%s","arm":"%s","armOrder":%s,"backend":%s,"editId":"%s","route":"%s","workload":"%s","cacheKey":%s,"coldDisabledBy":%s,"timings":%s,"cache":{"hit":%s,"restoreBytes":%s,"markerMatch":%s}}\n' \
+    "$PHASE" "$COHORT" "$SLOT_ID" "$ARM" "$ARM_ORDER" "$backend" "$EDIT_ID" "$ROUTE" "$WORKLOAD" "$key" "$cold_by" "$timings" "$hit" "$bytes" "$match" >"$out/repush.json"
 }
 
 case "${1:-}" in

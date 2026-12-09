@@ -401,12 +401,16 @@ One slot is one cycle on one provider, size and workload. In order:
    builds the same changed commit as the warm arm.
 3. **Order alternates (ABBA).** Even slots dispatch the cold arm first, odd slots the
    warm arm first. `armOrder` records the dispatch order; the collector flags a slot
-   whose jobs started in another order.
+   whose jobs started in another order. The driver enforces the one-minute window: it
+   dispatches no further arm once a minute has passed since the first arm was sent, and
+   fails the slot (printing the run ids already dispatched) instead of warning, so a slot
+   that was not submitted together does not reach the collector looking valid.
 4. **Delta.** Each warm arm is compared with the cold arm of the same slot, never with a
    pooled cold median.
 
 The driver is `bench/repush-slot.mjs`, the workflow `.github/workflows/repush.yml`
-(`workflow_dispatch` only, `permissions: {}`, paid jobs only from `main` on the first
+(`workflow_dispatch` only, workflow-level `permissions: {}`, job-level
+`contents: read` for the checkout alone, paid jobs only from `main` on the first
 attempt), the collector `bench/repush-collect.mjs`. Cohort configs live in
 `bench/repush-cohorts/`.
 
@@ -427,10 +431,13 @@ mechanisms. What is cached is the npm cache of `node-typescript` (as in the warm
 above); `node_modules` is installed fresh by `npm ci`. Actions are pinned by commit
 sha in the workflow; the workflow lists each version in a comment.
 
-Every `actions/cache` arm uses one key shape, `repush-<slotId>-<backend>-<workload>`,
-and a Blacksmith sticky disk uses the slot id in its key. A Namespace cache volume
-belongs to the repository, not to a key, so it can hold an earlier slot's data: its
-reuse is proven only by the marker the slot's own prime wrote. Job names are the arm's
+Every `actions/cache` arm (`github-actions-cache`, `depot-cache`, `ci-router-geo-cache`)
+uses the key `repush-<slotId>-<backend>-<workload>`. A Blacksmith sticky disk uses
+`repush-<slotId>-<workload>`. A Namespace cache volume has no key: it belongs to the
+repository, so it can hold an earlier slot's data, and its reuse is proven only by the
+marker the slot's own prime wrote. A router-side mechanism has no key either. The job
+records the key it really used and the collector compares it with the key that backend
+should use (`cache-key-mismatch`). Job names are the arm's
 identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <editId> <route>`.
 
 ### Cold versus warm, verified
@@ -441,8 +448,21 @@ identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <edi
   collector flags a cold job in which any of those steps ran
   (`cold-arm-ran-cache-step`).
 - A cache key is unique per slot, so no earlier slot can satisfy it. The collector
-  flags a warm key that does not contain its slot id, and a cold arm that carries a
-  key.
+  flags a warm key that does not contain its slot id or is not the key its backend
+  uses, and a cold arm that carries a key.
+- A mechanism switched on the router (`ci-router-sticky-volume`, `-fork-warm`,
+  `-stopped-pool`, `-snapshot-resume`) leaves no step to omit, so the cold arm must
+  prove the mechanism is off. The cohort config gives the cold arm a documented
+  `coldDisabledBy` control (`volumes-repo-unlisted`, `fork-flag-off`, `pool-flag-off`,
+  `image-stock`, one per mechanism) and a `runsOn` of its own, so that the control can
+  differ between the two arms of a slot that run at the same time. The driver refuses
+  a router-side warm arm without both. The workflow passes the control to the job,
+  which records it in its artifact; the collector lists each slot's control in
+  `controls` of `repush-checks.json` and flags a router-side slot whose cold artifact
+  does not carry the matching one (`cold-disable-unproven`). The control is a claim
+  by whoever runs the slot about how the cold label is configured, which the
+  repository cannot inspect: the router's receipt for the cold job is the evidence
+  that settles it.
 - A warm arm proves it reused something. The prime leaves the slot id in the cached
   directory and the measured arm checks it: `markerMatch`. A cache step also records
   `cache-hit`; every arm with a cache step, disk or volume records `restoreBytes`
@@ -474,8 +494,9 @@ One JSON line per measured job, in the existing row shape plus `scenario`,
   `marker-mismatch`, `restore-empty`, `cache-not-upgraded`, `volume-not-restored`,
   `no-pool-claim`, `no-fork-parent`, `snapshot-not-resumed`). It is shown and
   counted, and never enters a warm median.
-- `unproven`: cannot tell (no artifact, no receipt, a failed job). Cold arms are
-  always `unproven` with no evidence.
+- `unproven`: cannot tell (no artifact, no receipt, a failed job that recorded no
+  miss). Cold arms are always `unproven` with no evidence. What a job recorded before
+  it failed still counts: a recorded miss followed by a failed step is a `fallback`.
 
 Timings are seconds, `null` when unknown and never 0 for unknown. `fullSeconds` is the
 job's `created_at` to `completed_at` (`github-job-full-v2`), `waitSeconds` its
@@ -516,15 +537,22 @@ GITHUB_TOKEN=... node bench/repush-collect.mjs --runs <id,id> --artifacts artifa
 `--max-arms` and `--max-usd` are required. The arm cap counts measured arms; the
 USD cap counts every run of the slot, primes included, at the offering's
 `estimatedUsdPerRun` (an upper bound: the list rate for the 30-minute job
-timeout). The driver refuses a plan above either cap, also in `--dry-run`, which
+timeout). Amounts are whole micro-dollars (at most six decimals), compared as
+integers, so rounding cannot slip under a cap. The driver also refuses a slot id that
+an earlier run of the workflow already used, so two invocations cannot share cache
+keys or run names. The driver refuses a plan above either cap, also in `--dry-run`, which
 prints the plan and writes nothing and needs no token. The token comes from the
 environment and is never printed. Artifacts are downloaded first (for example
 `gh run download <id> --dir artifacts/<id>`). The collector writes the rows in the
 layout the publication reads and nothing else: a public repository's rows to
 `out/results/<suite>/<runId>-<attempt>.jsonl`, a private repository's rows
-(`--visibility private`, redacted `runRef`, no run link) to
+(redacted `runRef`, no run link) to
 `out/internal/<suite>/repush.jsonl`, and its findings to `out/repush-checks.json`.
-It does not push. `bench/publish.sh` is the existing append-only step for
+The collector reads the repository's own `private` flag from the API and writes for
+that visibility; `--visibility` is optional, must agree with the flag, and is
+required only when the token cannot read it, so a private repository is never
+written as public by omission. It collects attempt 1 of each run (the only attempt
+the workflow works on). It does not push. `bench/publish.sh` is the existing append-only step for
 `out/results`; running it is a separate, explicit decision.
 
 Ids are short on purpose, because every id goes through the identifier scan of the
@@ -560,8 +588,17 @@ does not list is a `"routed": true` offering in the cohort config.
   position effects only.
 - **Third-party actions.** The re-push workflow uses `useblacksmith/stickydisk` and
   `namespacelabs/nscloud-cache-action`, pinned by commit sha, only in the arm that
-  measures that provider's own feature. They run in a job with no secrets and
-  `permissions: {}`.
+  measures that provider's own feature. The job has no secrets.
+- **Why the job has `contents: read`.** The workflow-level token has no permission
+  and the job asks for one scope, read access to this repository's contents, for
+  `actions/checkout`: without it a private copy cannot be checked out and no arm
+  starts. GitHub grants permissions per job, not per step, so the read token exists for
+  the whole job, but checkout does not persist it (`persist-credentials: false`), no
+  other scope is granted, and the workflow writes nothing back. The token is
+  repository-scoped and ends with the job. On a private copy, a third-party action in
+  the warm arm (`nscloud-cache-action` takes the token as an optional input for its
+  own release lookup) can therefore see a read-only token for that one repository;
+  the public repository gives it nothing it cannot already read.
 - **What needs an account step, a plan or a paid add-on is not worked around.**
   Namespace cache volumes need the `-with-cache` label to be accepted by the
   workspace (the cache volume's size and price are the provider's; the runner

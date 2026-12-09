@@ -494,7 +494,7 @@ test('main collects public runs into results/<suite>/<run>-<attempt>.jsonl and t
   const checks = JSON.parse(readFileSync(join(out, 'repush-checks.json'), 'utf8'));
   assert.deepEqual(checks.checks, []);
   assert.deepEqual(checks.runs, [100, 101]);
-  assert.ok(seen.every((u) => u.startsWith('https://api.github.com/repos/ci-router/benchmark/')));
+  assert.ok(seen.every((u) => u.startsWith('https://api.github.com/repos/ci-router/benchmark')));
   assert.ok(!JSON.stringify(checks).includes('tok'));
 });
 
@@ -541,11 +541,14 @@ test('the recorded cache key must be the one the backend really uses', () => {
   assert.equal(key('github-actions-cache', 'repush-a1-1-node-typescript'), true);
 });
 
-test('a rerun of a run is not collected as a later attempt of its first attempt', () => {
-  const { rows, checks } = build([run(101, { run: { run_attempt: 2 } })], {});
-  assert.equal(rows.length, 0);
-  assert.ok(checks.some((c) => c.check === 'refused-run' && /attempt/.test(c.detail)));
-  assert.equal(build([run(101, { run: { run_attempt: 1 } })], {}).rows[0].attempt, 1);
+test('only attempt 1 is collected, and always as attempt 1', () => {
+  const afterRerun = build([run(101, { run: { run_attempt: 2 } })], {});
+  assert.equal(afterRerun.rows.length, 1);
+  assert.equal(afterRerun.rows[0].attempt, 1);
+  assert.equal(afterRerun.rows[0].runUrl, 'https://github.com/ci-router/benchmark/actions/runs/101/attempts/1');
+  const later = build([run(101, { jobs: [{ ...job(101), run_attempt: 2 }] })], {});
+  assert.equal(later.rows.length, 0);
+  assert.ok(later.checks.some((c) => c.check === 'refused-run' && /attempt 1/.test(c.detail)));
 });
 
 const routerSlot = (coldArtifact) => {

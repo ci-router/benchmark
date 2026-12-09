@@ -12,6 +12,14 @@ export const WARM_BACKENDS = [...OUR_BACKENDS, ...DIRECT_BACKENDS];
 // The backends the workflow reaches with a step. The other mechanisms are switched on the router side
 // (volume listing, pool flag, image), so their warm arm runs the same steps as the cold arm.
 export const CACHE_STEP_BACKENDS = ['ci-router-geo-cache', 'github-actions-cache', 'depot-cache', 'blacksmith-sticky-disk', 'namespace-cache-volume'];
+export const ROUTER_SIDE_BACKENDS = OUR_BACKENDS.filter((b) => !CACHE_STEP_BACKENDS.includes(b));
+// The one documented control that turns each router-side mechanism off for the cold arm of a slot.
+export const COLD_CONTROLS = {
+  'ci-router-sticky-volume': 'volumes-repo-unlisted',
+  'ci-router-fork-warm': 'fork-flag-off',
+  'ci-router-stopped-pool': 'pool-flag-off',
+  'ci-router-snapshot-resume': 'image-stock',
+};
 export const DIRECT_COHORT = 'A1';
 export const WORKLOADS = ['node-typescript'];
 export const MAX_ARM_ORDER = 20;
@@ -64,12 +72,17 @@ export function parseRepushName(name) {
   return o;
 }
 
-/** The cache key every cache-step backend uses: unique per slot, so no earlier slot can satisfy it. */
+/**
+ * The cache key a backend really uses, unique per slot, or null when it has none: a Namespace volume is
+ * attached by label and a router-side mechanism is switched on the router.
+ */
 export function cacheKey({ slotId, backend, workload }) {
   if (typeof slotId !== 'string' || !SLOT_ID_RE.test(slotId)) throw new Error('bad slotId');
   if (!WARM_BACKENDS.includes(backend)) throw new Error('bad backend');
   if (!WORKLOADS.includes(workload)) throw new Error('bad workload');
-  return `repush-${slotId}-${backend}-${workload}`;
+  if (['ci-router-geo-cache', 'github-actions-cache', 'depot-cache'].includes(backend)) return `repush-${slotId}-${backend}-${workload}`;
+  if (backend === 'blacksmith-sticky-disk') return `repush-${slotId}-${workload}`;
+  return null;
 }
 
 /** The artifact name of a measured arm. */

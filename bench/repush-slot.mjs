@@ -18,15 +18,18 @@ import { readRoutes } from './plan.mjs';
 import {
   ARMS,
   COHORT_RE,
+  COLD_CONTROLS,
   DIRECT_BACKENDS,
   DIRECT_COHORT,
   EDIT_ID_RE,
   ID_RE,
+  ROUTER_SIDE_BACKENDS,
   RUNS_ON_RE,
   SLOT_ID_RE,
   WARM_BACKENDS,
   WORKLOADS,
   jobName,
+  parseRepushName,
 } from './repush-shared.mjs';
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -35,6 +38,15 @@ const WINDOW_SECONDS = 60;
 
 function fail(message) {
   throw new Error(message);
+}
+
+const MICRO = 1e6;
+
+/** USD to whole micro-dollars, or null when the amount has more than six decimals (it could hide in a rounding). */
+function toMicroUsd(usd) {
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < 0) return null;
+  const micro = Math.round(usd * MICRO);
+  return Math.abs(usd * MICRO - micro) < 1e-6 ? micro : null;
 }
 
 function isObject(v) {
@@ -68,9 +80,8 @@ export function parseCohortConfig(raw) {
     if (seen.has(o.route)) fail(`${where}: duplicate route ${o.route}`);
     seen.add(o.route);
     const runsOn = runsOnOf(o.runsOn, where);
-    if (typeof o.estimatedUsdPerRun !== 'number' || !Number.isFinite(o.estimatedUsdPerRun) || o.estimatedUsdPerRun < 0) {
-      fail(`${where}: estimatedUsdPerRun must be a number of USD, 0 or more`);
-    }
+    const microPerRun = toMicroUsd(o.estimatedUsdPerRun);
+    if (microPerRun === null) fail(`${where}: estimatedUsdPerRun must be USD, 0 or more, with at most six decimals`);
     if (!Array.isArray(o.arms)) fail(`${where}: arms must be an array`);
     const arms = o.arms.map((a, j) => {
       const aw = `${where}.arms[${j}]`;
@@ -78,8 +89,10 @@ export function parseCohortConfig(raw) {
       const label = a.runsOn === undefined ? runsOn : runsOnOf(a.runsOn, aw);
       if (a.arm === 'cold') {
         if (a.backend !== undefined && a.backend !== null) fail(`${aw}: a cold arm has no backend`);
-        return { arm: 'cold', backend: null, runsOn: label };
+        if (a.coldDisabledBy !== undefined && !Object.values(COLD_CONTROLS).includes(a.coldDisabledBy)) fail(`${aw}: bad coldDisabledBy`);
+        return { arm: 'cold', backend: null, runsOn: label, coldDisabledBy: a.coldDisabledBy ?? null };
       }
+      if (a.coldDisabledBy !== undefined) fail(`${aw}: coldDisabledBy belongs to the cold arm`);
       if (!WARM_BACKENDS.includes(a.backend)) fail(`${aw}: bad backend`);
       if (DIRECT_BACKENDS.includes(a.backend) && raw.cohort !== DIRECT_COHORT) {
         fail(`${aw}: a direct provider feature belongs to cohort ${DIRECT_COHORT} only`);
@@ -90,7 +103,16 @@ export function parseCohortConfig(raw) {
     const warm = arms.filter((a) => a.arm === 'warm');
     if (warm.length === 0) fail(`${where}: at least one warm arm per slot`);
     if (new Set(warm.map((a) => a.backend)).size !== warm.length) fail(`${where}: duplicate warm backend`);
-    return { route: o.route, routed: o.routed === true, runsOn, estimatedUsdPerRun: o.estimatedUsdPerRun, arms };
+    // A mechanism switched on the router cannot be left off by omitting a step: the cold arm must name the
+    // documented control that turns it off, and reach it through a label of its own.
+    const cold = arms.find((a) => a.arm === 'cold');
+    const routerSide = warm.filter((a) => ROUTER_SIDE_BACKENDS.includes(a.backend));
+    if (routerSide.length === 0 && cold.coldDisabledBy !== null) fail(`${where}: coldDisabledBy only applies next to a router-side warm arm`);
+    for (const w of routerSide) {
+      if (cold.coldDisabledBy !== COLD_CONTROLS[w.backend]) fail(`${where}: the cold arm needs coldDisabledBy "${COLD_CONTROLS[w.backend]}" for ${w.backend}`);
+      if (JSON.stringify(cold.runsOn) === JSON.stringify(w.runsOn)) fail(`${where}: the cold arm needs a runsOn distinct from the ${w.backend} arm, so the control can differ per arm`);
+    }
+    return { route: o.route, routed: o.routed === true, runsOn, estimatedMicroUsdPerRun: microPerRun, arms };
   });
   return { cohort: raw.cohort, workload: raw.workload, repository, ref, workflow, offerings };
 }
@@ -117,8 +139,6 @@ export function defaultEditId(random = () => hex(2)) {
   return `e${random()}`;
 }
 
-const usd = (x) => Math.round(x * 1e6) / 1e6;
-
 function inputsOf(config, offering, slotId, editId, phase, arm) {
   return {
     phase,
@@ -131,6 +151,7 @@ function inputsOf(config, offering, slotId, editId, phase, arm) {
     armOrder: String(arm.armOrder),
     cohort: config.cohort,
     workload: config.workload,
+    coldDisabledBy: arm.arm === 'cold' ? (arm.coldDisabledBy ?? '') : '',
   };
 }
 
@@ -174,16 +195,18 @@ export function planSlot(config, { offering: routeId, slotIndex, slotId, editId,
     slotIndex,
     primes,
     arms,
-    estimatedUsd: usd((arms.length + primes.length) * offering.estimatedUsdPerRun),
+    estimatedMicroUsd: (arms.length + primes.length) * offering.estimatedMicroUsdPerRun,
+    estimatedUsd: ((arms.length + primes.length) * offering.estimatedMicroUsdPerRun) / MICRO,
   };
 }
 
 /** Refuse a plan above the caps. Both caps are required: no default can silently allow spend. */
 export function checkCaps(plan, { maxArms, maxUsd }) {
   if (typeof maxArms !== 'number' || !Number.isInteger(maxArms) || maxArms < 1) fail('maxArms must be a positive integer');
-  if (typeof maxUsd !== 'number' || !Number.isFinite(maxUsd) || maxUsd <= 0) fail('maxUsd must be a positive number');
+  const maxMicro = toMicroUsd(maxUsd);
+  if (maxMicro === null || maxMicro <= 0) fail('maxUsd must be a positive number with at most six decimals');
   if (plan.arms.length > maxArms) fail(`arm cap: the slot has ${plan.arms.length} arms, the cap is ${maxArms}`);
-  if (plan.estimatedUsd > maxUsd) fail(`usd cap: the slot is estimated at ${plan.estimatedUsd} USD, the cap is ${maxUsd}`);
+  if (plan.estimatedMicroUsd > maxMicro) fail(`usd cap: the slot is estimated at ${plan.estimatedUsd} USD, the cap is ${maxUsd}`);
 }
 
 /** The workflow_dispatch request body of one planned run. */
@@ -277,6 +300,16 @@ export async function runSlot(plan, ctx, deps = {}) {
     runName: sent.runName,
   });
 
+  // A slot id names one slot. A second slot under the same id would share cache keys and run names.
+  for (let page = 1; page <= 3; page++) {
+    const res = await call(`/actions/workflows/${plan.workflow}/runs?${new URLSearchParams({ event: 'workflow_dispatch', per_page: '100', page: String(page) })}`);
+    if (!res.ok) fail(`run list answered ${res.status}`);
+    const list = (await res.json())?.workflow_runs;
+    const used = (Array.isArray(list) ? list : []).find((r) => parseRepushName(r?.display_title)?.slotId === plan.slotId);
+    if (used) fail(`slot id ${plan.slotId} is already used by run ${used.id}; pick another --slot-id`);
+    if (!Array.isArray(list) || list.length < 100) break;
+  }
+
   const runs = [];
   for (const prime of plan.primes) {
     const sent = await dispatch(prime);
@@ -287,16 +320,27 @@ export async function runSlot(plan, ctx, deps = {}) {
   }
 
   const sentArms = [];
-  for (const arm of plan.arms) sentArms.push(await dispatch(arm));
+  const outOfWindow = async (why, dispatchedAll) => {
+    const known = [];
+    for (const sent of sentArms) known.push(sent.runId ?? (await locate(sent).catch(() => null)));
+    const names = sentArms.map((sent, i) => `${sent.phase} ${sent.arm} ${sent.armOrder}${known[i] ? ` run ${known[i]}` : ''}`).join(', ');
+    fail(
+      `the arms were not submitted within one minute (${why}); ` +
+        `${dispatchedAll ? 'all arms were dispatched, discard this slot' : 'no further arm was dispatched'}; dispatched: ${names}`,
+    );
+  };
+  for (const arm of plan.arms) {
+    if (sentArms.length > 0 && now() - sentArms[0].sentAt > WINDOW_SECONDS * 1000) await outOfWindow('the window passed before the next arm', false);
+    sentArms.push(await dispatch(arm));
+  }
+  if (sentArms.at(-1).dispatchedAt - sentArms[0].sentAt > WINDOW_SECONDS * 1000) await outOfWindow('the last arm was accepted too late', true);
   const ids = [];
   for (const sent of sentArms) ids.push(await locate(sent));
   const conclusions = await Promise.all(ids.map((id, i) => finish(id, sentArms[i].runName)));
   sentArms.forEach((sent, i) => runs.push(summary(sent, ids[i], conclusions[i])));
 
-  const windowSeconds = (sentArms.at(-1).dispatchedAt - sentArms[0].dispatchedAt) / 1000;
-  const warnings = [];
-  if (windowSeconds > WINDOW_SECONDS) warnings.push(`the arms were not submitted within one minute (${windowSeconds} s apart)`);
-  return { slotId: plan.slotId, cohort: plan.cohort, runs, windowSeconds, warnings };
+  const windowSeconds = (sentArms.at(-1).dispatchedAt - sentArms[0].sentAt) / 1000;
+  return { slotId: plan.slotId, cohort: plan.cohort, runs, windowSeconds };
 }
 
 function arg(argv, name) {
@@ -351,7 +395,6 @@ export async function main(argv, env, out = (s) => process.stdout.write(s), errO
   const minutes = arg(argv, 'timeout-minutes');
   if (minutes !== undefined && !/^[1-9][0-9]{0,3}$/.test(minutes)) fail('--timeout-minutes must be an integer');
   const result = await runSlot(plan, { apiUrl, token, repo: plan.repository, ref: plan.ref, workflow: plan.workflow }, minutes ? { timeoutMs: Number(minutes) * 60_000 } : {});
-  for (const w of result.warnings) errOut(`repush-slot: warning: ${w}\n`);
   const text = `${JSON.stringify(result, null, 2)}\n`;
   out(text);
   const outFile = arg(argv, 'out');

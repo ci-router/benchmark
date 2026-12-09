@@ -97,7 +97,7 @@ test('dispatchBody carries the ref and the string inputs, and the run name match
   const p = plan();
   const body = dispatchBody(p, p.arms[1]);
   assert.equal(body.ref, 'main');
-  assert.deepEqual(Object.keys(body.inputs).sort(), ['arm', 'armOrder', 'backend', 'coldDisabledBy', 'cohort', 'editId', 'phase', 'route', 'runsOn', 'slotId', 'workload']);
+  assert.deepEqual(Object.keys(body.inputs).sort(), ['arm', 'armOrder', 'backend', 'cohort', 'coldDisabledBy', 'editId', 'phase', 'route', 'runsOn', 'slotId', 'workload']);
   assert.equal(p.arms[1].runName, jobName({ phase: 'measure', cohort: 'A1', slotId: p.slotId, arm: 'warm', armOrder: 2, backend: 'github-actions-cache', editId: 'edit-1', route: 'github-hosted-4vcpu' }));
 });
 
@@ -252,7 +252,8 @@ test('runSlot uses the run id the dispatch answers with, checks its title, and d
   const gh = fakeGitHub({ returnRunId: true });
   const out = await runSlot(plan(), ctx, deps(gh));
   assert.deepEqual(out.runs.map((r) => r.runId), [9000, 9001, 9002]);
-  assert.ok(!gh.calls.some((c) => c.path.endsWith('/repush.yml/runs')));
+  const firstPost = gh.calls.findIndex((c) => c.method === 'POST');
+  assert.ok(!gh.calls.slice(firstPost).some((c) => c.path.endsWith('/repush.yml/runs')));
   const wrong = fakeGitHub({ returnRunId: true, titleOf: () => 'repush measure A1 someone-else warm 2 depot-cache e-1 other-route' });
   await assert.rejects(() => runSlot(plan(), ctx, deps(wrong)), /not the run it dispatched/);
 });
@@ -310,6 +311,7 @@ test('the USD cap is exact: estimates are whole micro-dollars, so no rounding ca
 const routerConfig = (mutate) => {
   const cfg = config();
   cfg.cohort = 'B1';
+  cfg.offerings.length = 1;
   cfg.offerings[0] = {
     route: 'ci-router-aws-ec2-4vcpu',
     routed: true,

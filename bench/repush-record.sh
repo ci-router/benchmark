@@ -44,7 +44,7 @@ validate() {
 }
 
 first_cache_path() {
-  GITHUB_OUTPUT= bash "$here/cache-paths.sh" "$WORKLOAD" | head -n 1
+  GITHUB_OUTPUT='' bash "$here/cache-paths.sh" "$WORKLOAD" | head -n 1
 }
 
 marker_write() {
@@ -58,7 +58,7 @@ probe() {
   validate
   mkdir -p "$out"
   dir=$(first_cache_path)
-  bytes=$(GITHUB_OUTPUT= bash "$here/cache-size.sh" "$WORKLOAD" "$out/cache.json" | sed -n 's/.*"restoreBytes":\([0-9][0-9]*\).*/\1/p')
+  bytes=$(GITHUB_OUTPUT='' bash "$here/cache-size.sh" "$WORKLOAD" "$out/cache.json" | sed -n 's/.*"restoreBytes":\([0-9][0-9]*\).*/\1/p')
   bytes=${bytes:-0}
   match=false
   if [ -f "$dir/.repush-slot" ] && [ "$(cat "$dir/.repush-slot")" = "$SLOT_ID" ]; then match=true; fi

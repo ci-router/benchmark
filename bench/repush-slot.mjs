@@ -41,8 +41,10 @@ function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
+// One label, or a list of up to five labels (a self-hosted runner group, for example).
 function runsOnOf(value, where) {
-  if (typeof value !== 'string' || !RUNS_ON_RE.test(value)) fail(`${where}: bad runsOn`);
+  const labels = Array.isArray(value) ? value : [value];
+  if (labels.length < 1 || labels.length > 5 || labels.some((l) => typeof l !== 'string' || !RUNS_ON_RE.test(l))) fail(`${where}: bad runsOn`);
   return value;
 }
 
@@ -101,11 +103,18 @@ export function armOrderFor(arms, slotIndex) {
 }
 
 const pad = (n) => String(n).padStart(2, '0');
+const hex = (bytes) => randomBytes(bytes).toString('hex');
 
-/** A slot id unique per call: cohort, minute and four random hex digits. */
-export function defaultSlotId(cohort, date = new Date(), random = () => randomBytes(2).toString('hex')) {
-  const stamp = `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}`;
-  return `${cohort.toLowerCase()}-${stamp}-${random()}`;
+// Short ids: the identifier scan of the results rejects a long digit run, a 40-hex string or a slug shape.
+/** A slot id unique per call: cohort, day and six random hex digits, such as a1-20261209-3f9a1c. */
+export function defaultSlotId(cohort, date = new Date(), random = () => hex(3)) {
+  const day = `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}`;
+  return `${cohort.toLowerCase()}-${day}-${random()}`;
+}
+
+/** A short edit id, such as e3f9a. One per slot, shared by every arm. */
+export function defaultEditId(random = () => hex(2)) {
+  return `e${random()}`;
 }
 
 const usd = (x) => Math.round(x * 1e6) / 1e6;
@@ -136,7 +145,7 @@ export function planSlot(config, { offering: routeId, slotIndex, slotId, editId,
   }
   const id = slotId ?? defaultSlotId(config.cohort, now);
   if (!SLOT_ID_RE.test(id)) fail('bad slotId');
-  const edit = editId ?? `edit-${id}`;
+  const edit = editId ?? defaultEditId();
   if (!EDIT_ID_RE.test(edit)) fail('bad editId');
   const ordered = armOrderFor(offering.arms, slotIndex);
   const describe = (phase, arm) => {

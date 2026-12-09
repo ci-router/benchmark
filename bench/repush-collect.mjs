@@ -13,8 +13,11 @@
 //     [--receipts <file>] [--repo owner/name] [--visibility public|private]
 // Artifacts: download each run first, for example `gh run download <id> --dir <dir>/<id>`. The files
 // are read from <dir>/<id>/<artifact name>/ (or <dir>/<id>/ when GitHub flattened a single artifact).
-// Writes <out>/repush/<suite>/<slotId>.jsonl for each slot and <out>/repush/<suite>/checks.json.
-// Nothing here writes to the results branch or to results/.
+// Writes, in the layout the publication reads: a public repository's rows to
+// <out>/results/<suite>/<runId>-<attempt>.jsonl, a private repository's rows to
+// <out>/internal/<suite>/repush.jsonl, and the checks to <out>/repush-checks.json.
+// Nothing here pushes: publishing the output is a separate, explicit step (bench/publish.sh
+// is append-only and takes only results/ and raw/).
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -417,12 +420,22 @@ export async function main(argv, env, deps = {}) {
   const { rows, checks } = buildRepushRows(runs, { suite, repo, visibility, artifactsDir, receipts, warn: (m) => process.stderr.write(`repush-collect: ${m}\n`) });
   process.stderr.write(`repush-collect: ${rows.length} rows, ${checks.length} checks from ${runs.length} runs\n`);
 
-  const dir = join(outDir, 'repush', suite);
-  mkdirSync(dir, { recursive: true });
-  const bySlot = new Map();
-  for (const r of rows) bySlot.set(r.slotId, [...(bySlot.get(r.slotId) ?? []), r]);
-  for (const [slotId, list] of bySlot) writeFileSync(join(dir, `${slotId}.jsonl`), list.map((r) => `${JSON.stringify(r)}\n`).join(''));
-  writeFileSync(join(dir, 'checks.json'), `${JSON.stringify({ suite, repo, runs: runIds, checks }, null, 2)}\n`);
+  mkdirSync(outDir, { recursive: true });
+  const lines = (list) => list.map((r) => `${JSON.stringify(r)}\n`).join('');
+  if (visibility === 'private') {
+    // Routed rows from a private repository: one file, redacted evidence only.
+    const dir = join(outDir, 'internal', suite);
+    mkdirSync(dir, { recursive: true });
+    if (rows.length > 0) writeFileSync(join(dir, 'repush.jsonl'), lines(rows));
+  } else {
+    // Direct rows: one file per run, named as collect.mjs names them.
+    const dir = join(outDir, 'results', suite);
+    const byRun = new Map();
+    for (const r of rows) byRun.set(`${r.runId}-${r.attempt}`, [...(byRun.get(`${r.runId}-${r.attempt}`) ?? []), r]);
+    if (byRun.size > 0) mkdirSync(dir, { recursive: true });
+    for (const [name, list] of byRun) writeFileSync(join(dir, `${name}.jsonl`), lines(list));
+  }
+  writeFileSync(join(outDir, 'repush-checks.json'), `${JSON.stringify({ suite, repo, visibility, runs: runIds, checks }, null, 2)}\n`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -378,6 +378,227 @@ A route is ranked only if it meets all of these:
 Otherwise it is shown unranked, with the reason. Equal scores share a rank. A
 cell whose coefficient of variation is above 15% is flagged as unstable.
 
+## Re-push scenario (warm path, paired)
+
+Cold results say nothing about what a team feels on its second push. The re-push
+scenario measures that: the same one-line change, built once with a mechanism that
+reuses earlier work and once without it, at the same time, on the same provider and
+size. It is a separate view. It never changes a cold or a warm score: its rows carry
+`"scenario": "repush"`, `score.mjs` ignores any row that has a `scenario`, and
+`schedule.json` and `benchmark.yml` are untouched, so scheduled runs stay cold-only.
+
+### A slot
+
+One slot is one cycle on one provider, size and workload. In order:
+
+1. **Prime (not scored).** Each warm arm runs `setup.sh` with its mechanism
+   attached (a cache step or a mounted disk or volume), writes a marker file with the
+   slot id into the cached directory, and saves. A failed prime stops the slot.
+2. **Measured arms, submitted in the same minute window.** One cold arm and one or
+   more warm arms are dispatched back to back. Every arm runs `setup.sh`, then the
+   same one-line edit (`edit.sh <editId>`, an appended comment line in
+   `src/compiler/utilities.ts`, derived only from `editId`), then `work.sh`. The cold arm
+   builds the same changed commit as the warm arm.
+3. **Order alternates (ABBA).** Even slots dispatch the cold arm first, odd slots the
+   warm arm first. `armOrder` records the dispatch order; the collector flags a slot
+   whose jobs started in another order.
+4. **Delta.** Each warm arm is compared with the cold arm of the same slot, never with a
+   pooled cold median.
+
+The driver is `bench/repush-slot.mjs`, the workflow `.github/workflows/repush.yml`
+(`workflow_dispatch` only, `permissions: {}`, paid jobs only from `main` on the first
+attempt), the collector `bench/repush-collect.mjs`. Cohort configs live in
+`bench/repush-cohorts/`.
+
+### The arms
+
+| `cacheBackend` | What the warm arm does | Runner |
+| --- | --- | --- |
+| `ci-router-geo-cache` | The same `actions/cache` restore step; the router serves the cache protocol transparently on an eligible route. | A router route |
+| `ci-router-sticky-volume`, `ci-router-fork-warm`, `ci-router-stopped-pool`, `ci-router-snapshot-resume` | No step in the workflow: the mechanism is switched on the router side (repository volume opt-in, pool or fork flag, image). The warm and the cold arm run the same steps. | A router route |
+| `github-actions-cache` | `actions/cache/restore` (v6.1.0). | `ubuntu-24.04` |
+| `depot-cache` | The same `actions/cache/restore` step; Depot runners route the GitHub cache API to Depot Cache without a workflow change. | `depot-ubuntu-24.04-4` |
+| `blacksmith-sticky-disk` | `useblacksmith/stickydisk` v1.8.0 mounts a disk snapshot at the npm cache directory and commits it after the job. | `blacksmith-4vcpu-ubuntu-2404` |
+| `namespace-cache-volume` | `namespacelabs/nscloud-cache-action` v1.7.0 binds the npm cache directory to a cache volume; the runner label carries `-with-cache`. | `nscloud-ubuntu-24.04-amd64-4x16-with-cache` |
+
+The four direct providers' own features appear only in cohort `A1`, as a separate
+public group, next to the router's cache; they are never mixed into the router's
+mechanisms. What is cached is the npm cache of `node-typescript` (as in the warm mode
+above); `node_modules` is installed fresh by `npm ci`. Actions are pinned by commit
+sha in the workflow; the workflow lists each version in a comment.
+
+Every cache-step arm uses one key shape, `repush-<slotId>-<backend>-<workload>`; a
+disk or volume uses the slot id in its key or its tag. Job names are the arm's
+identity: `repush <phase> <cohort> <slotId> <arm> <armOrder> <backend|none> <editId> <route>`.
+
+### Cold versus warm, verified
+
+- The cold arm has no cache step: every mechanism step of the workflow
+  (`restore cache`, `save cache`, `mount sticky disk`, `mount cache volume`) is
+  gated on `inputs.arm == 'warm'` and the backend, a test pins that, and the
+  collector flags a cold job in which any of those steps ran
+  (`cold-arm-ran-cache-step`).
+- A cache key is unique per slot, so no earlier slot can satisfy it. The collector
+  flags a warm key that does not contain its slot id, and a cold arm that carries a
+  key.
+- A warm arm proves it reused something. The prime leaves the slot id in the cached
+  directory and the measured arm checks it: `markerMatch`. A cache step also records
+  `cache-hit`; every arm records `restoreBytes` (bytes on disk after the restore).
+  A cache miss does not fail the job, so the arm is measured and recorded as a
+  fallback (below), unlike the warm mode above, where a miss fails the job.
+- The router's own proof comes from receipts that the router produced elsewhere. The
+  collector takes an optional receipts file (`--receipts`) keyed by run id and maps
+  `volume.restored`, `cache.upgraded`, a pool claim, a fork parent and a snapshot
+  resume to `reuse.evidence`. Without a receipt the router's arms are `unproven`, not
+  `proven`: a cache hit alone cannot say which cache served it.
+- The collector checks, per slot, that a cold and a warm arm are present, that
+  every arm has the same `editId` and route, that no arm repeats, and that the
+  start order matches `armOrder`. Findings go to `checks.json`; they never remove a
+  row.
+
+### Rows
+
+One JSON line per measured job, in the existing row shape plus `scenario`,
+`cohort`, `slotId`, `arm`, `armOrder`, `editId`, `fullSeconds`, `waitSeconds`,
+`saveSeconds`, `reuse` and, for a routed run from a private repository,
+`population: "INTERNAL"`, `runUrl: null` and the redacted `runRef`. `reuse` is
+`{ status, evidence, reason }`:
+
+- `proven`: the mechanism reused earlier work, with its evidence tokens
+  (`cache.hit`, `restoreBytes>0`, `marker.slot`, `cache.upgraded`,
+  `receipt.volume.restored`, `pool.claim`, `fork.parent`, `snapshot.resumed`).
+- `fallback`: the arm ran but the mechanism did not reuse (`cache-miss`,
+  `marker-mismatch`, `restore-empty`, `cache-not-upgraded`, `volume-not-restored`,
+  `no-pool-claim`, `no-fork-parent`, `snapshot-not-resumed`). It is shown and
+  counted, and never enters a warm median.
+- `unproven`: cannot tell (no artifact, no receipt, a failed job). Cold arms are
+  always `unproven` with no evidence.
+
+Timings are seconds, `null` when unknown and never 0 for unknown. `fullSeconds` is the
+job's `created_at` to `completed_at` (`github-job-full-v2`), `waitSeconds` its
+`created_at` to `started_at`. Step times come from the jobs API; the job's own
+artifact (`repush.json`, `fingerprint.json`) fills a step the API did not report.
+`saveSeconds` is the post step of a mounted disk or volume; a cache arm saves in the
+prime, so its measured arm has no save time. `costUsd` is `null` until a cost is
+checked against an invoice or a price snapshot.
+
+Artifacts and receipts are untrusted data: the collector parses them against a
+schema, keeps known fields with type and size limits, ignores an artifact that
+describes another arm, never uses their content in a path or a command, and refuses
+a run that is not this repository's re-push workflow on `main` started by a
+dispatch. The row's identity comes from the job name, which must equal the run's
+title.
+
+### What is published
+
+- Only hand-curated offerings are published.
+- A slot is shown only when its cold arm and at least one warm arm succeeded.
+- Deltas are per slot (warm minus cold of the same slot), summarized as the median
+  of per-slot differences and "warm faster in k of n slots", with p50, p90 and the
+  coefficient of variation per arm; p95 only from 40 samples.
+- Fallback warm arms are listed as fallbacks with counts and never enter the warm
+  median. Unpaired rows are counted and not used for deltas.
+- The identifier scan and the duplicate rules of the other views apply.
+
+### Running one slot
+
+```
+node bench/repush-slot.mjs --config bench/repush-cohorts/A1-direct.json \
+  --offering blacksmith-hosted-4vcpu --slot-index 0 --max-arms 2 --max-usd 1 --dry-run
+GITHUB_TOKEN=... node bench/repush-slot.mjs ... --max-arms 2 --max-usd 1     # prints the run ids
+GITHUB_TOKEN=... node bench/repush-collect.mjs --runs <id,id> --artifacts artifacts \
+  --out out [--receipts receipts.json] [--repo owner/name --visibility private]
+```
+
+`--max-arms` and `--max-usd` are required. The arm cap counts measured arms; the
+USD cap counts every run of the slot, primes included, at the offering's
+`estimatedUsdPerRun` (an upper bound: the list rate for the 30-minute job
+timeout). The driver refuses a plan above either cap, also in `--dry-run`, which
+prints the plan and writes nothing and needs no token. The token comes from the
+environment and is never printed. Artifacts are downloaded first (for example
+`gh run download <id> --dir artifacts/<id>`). The collector writes the rows in the
+layout the publication reads and nothing else: a public repository's rows to
+`out/results/<suite>/<runId>-<attempt>.jsonl`, a private repository's rows
+(`--visibility private`, redacted `runRef`, no run link) to
+`out/internal/<suite>/repush.jsonl`, and its findings to `out/repush-checks.json`.
+It does not push. `bench/publish.sh` is the existing append-only step for
+`out/results`; running it is a separate, explicit decision.
+
+Ids are short on purpose, because every id goes through the identifier scan of the
+published rows: a slot id such as `a1-20261209-3f9a1c`, an edit id such as `e3f9a`;
+`--slot-id` and `--edit-id` override them. No id may be a 40-hex string, a long digit
+run or shaped like `owner/name`.
+
+The workflow does not name this repository: a copy of the repository (a private
+staging repository, for example) runs it unchanged, from its own checkout at its
+default branch. `runsOn` is a JSON label or label list, so a private runner group
+(`["ci-router","4cpu","pilot-ubicloud"]`) works. A router route that `routes.json`
+does not list is a `"routed": true` offering in the cohort config.
+
+### Caveats
+
+- **One region, one workload, small n.** Slots run in one region on one workload
+  (`node-typescript`). A few slots show a direction, not a distribution; a view
+  needs repeated slots across days before it claims more than "faster in k of n".
+- **A dispatch with an in-job edit stands in for a push.** The workflow is started
+  by `workflow_dispatch` and applies the edit inside the job. A real push also pays
+  event delivery, a fresh checkout of a new commit, and whatever the provider does
+  on a push (for example Namespace and Blacksmith attach disks per job, a router
+  may route on repository history). Those costs are not measured here.
+- **The cache covers dependencies only.** A build-output cache (the `target`
+  directory of `rust-analyzer`, a Docker layer cache) is a different mechanism and
+  is not part of this scenario.
+- **Ramp-up.** Namespace documents a ramp-up period in which cache volume hits
+  are lower until enough data is distributed; Blacksmith commits a sticky disk after
+  a successful job. A first miss is a fallback, kept and counted.
+- **The cold and warm labels differ on Namespace** (`-with-cache` selects a cache
+  volume); the machine shape is the same. Arms of one slot run at the same time, so
+  they may share a provider's capacity; the alternation of the order addresses
+  position effects only.
+- **Third-party actions.** The re-push workflow uses `useblacksmith/stickydisk` and
+  `namespacelabs/nscloud-cache-action`, pinned by commit sha, only in the arm that
+  measures that provider's own feature. They run in a job with no secrets and
+  `permissions: {}`.
+- **What needs an account step, a plan or a paid add-on is not worked around.**
+  Namespace cache volumes need the `-with-cache` label to be accepted by the
+  workspace (the cache volume's size and price are the provider's; the runner
+  profile documents a 20 GB minimum). Depot Cache needs the Depot GitHub App on the
+  repository and is billed per GB beyond the plan's included storage. Blacksmith's
+  documentation names no plan for sticky disks; an arm that is refused fails and is
+  recorded as a failed arm. The router's arms need a private repository that has the
+  router, a copy of this workflow and receipts produced there.
+
+### Sources (read 9 December 2026)
+
+- https://docs.blacksmith.sh/blacksmith-caching/dependencies-sticky-disks.md:
+  sticky disk behaviour (ext4, committed after the job, key, branch protection).
+- https://github.com/useblacksmith/stickydisk: `action.yml` at `v1.8.0`
+  (`61dac6a8aa5927f7d3343d9dbdc8153787d08a1c`): inputs `key`, `path`, `commit`.
+- https://namespace.so/docs/solutions/github-actions/caching and
+  https://namespace.so/docs/reference/github-actions/nscloud-cache-action.md: cache
+  volumes, the action, ramp-up.
+- https://namespace.so/docs/reference/github-actions/runner-configuration.md: the
+  `-with-cache` label suffix.
+- https://namespace.so/docs/architecture/storage/cache-volumes.md: lineage and
+  commit rules.
+- https://github.com/namespacelabs/nscloud-cache-action: `action.yml` at `v1.7.0`
+  (`1124a6f3ce44e5cf84cc22111530961f4d2a15f9`): inputs `path`, `cache`,
+  `fail-on-cache-miss`, output `cache-hit`.
+- https://depot.dev/docs/cache/integrations/github-actions,
+  https://depot.dev/docs/github-actions/overview and
+  https://depot.dev/docs/cache/overview: Depot runners use Depot Cache for the GitHub
+  cache API without a workflow change; pricing per GB over the plan.
+- https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching:
+  exact-key hit and miss semantics of `actions/cache`.
+- https://github.com/actions/cache `v6.1.0` (`55cc8345863c7cc4c66a329aec7e433d2d1c52a9`),
+  already pinned by the warm mode.
+- https://docs.github.com/en/rest/actions/workflows (create a workflow dispatch event)
+  and https://docs.github.com/en/rest/actions/workflow-runs (list workflow runs,
+  `created` filter): the driver's API calls.
+- Prior art (cicdbench.com, runnersbench.com) and the design of this scenario: the
+  CIR-1000 report, sections "Prior art" and "Proposed warm-path benchmark"; the sites
+  themselves were not re-read for this change.
+
 ## Safety of the benchmark itself
 
 - Only `workflow_dispatch` and the schedule start the workflow. It
@@ -388,7 +609,10 @@ cell whose coefficient of variation is above 15% is flagged as unstable.
   given) can write, only on the default branch, and only to the `results`
   branch.
 - Actions are pinned by full commit SHA and change only in a reviewed suite
-  version. No third-party actions; the only cache is `actions/cache` in the opt-in warm mode.
+  version. No third-party actions in the benchmark workflow; the only cache is
+  `actions/cache` in the opt-in warm mode. The separate re-push workflow also
+  uses two providers' own cache actions in the arm that measures them (see
+  "Re-push scenario").
 - Scripts avoid printing the environment or the process list. Workloads run
   third-party test suites that we do not control, so this alone is not a
   guarantee that nothing sensitive reaches a public log; that is why the jobs

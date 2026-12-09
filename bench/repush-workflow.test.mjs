@@ -67,3 +67,10 @@ test('the benchmark workflow and the schedule are untouched by the re-push scena
   assert.doesNotMatch(bench, /repush/i);
   assert.doesNotMatch(readFileSync(join(root, 'schedule.json'), 'utf8'), /repush/i);
 });
+
+test('the workflow works from a copied repository: no hard-coded repository, owner or runner label', () => {
+  assert.doesNotMatch(wf, /github\.repository\s*==/);
+  assert.doesNotMatch(wf, /ci-router\//);
+  assert.doesNotMatch(wf, /runs-on: (?!\$\{\{ fromJSON\(inputs\.runsOn\) \}\})/);
+  assert.doesNotMatch(wf, /repository:/);
+});

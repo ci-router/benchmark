@@ -82,6 +82,7 @@ yourself, fork it (below).
 | `bench/` | Fingerprint, planning, collection and scoring scripts, and their tests |
 | `.github/workflows/benchmark.yml` | The benchmark, manual or scheduled |
 | `.github/workflows/archive.yml` | Saves the raw data of an earlier run, started by hand |
+| `.github/workflows/repush.yml` | One arm of the re-push scenario (warm path, paired), started by `bench/repush-slot.mjs` |
 
 ## Reproduce it by forking
 

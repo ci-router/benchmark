@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { armOrderFor, checkCaps, defaultSlotId, dispatchBody, parseCohortConfig, planSlot, runSlot } from './repush-slot.mjs';
+import { armOrderFor, checkCaps, defaultEditId, defaultSlotId, dispatchBody, parseCohortConfig, planSlot, runSlot } from './repush-slot.mjs';
 import { jobName } from './repush-shared.mjs';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'repush-slot.mjs');
@@ -34,7 +34,7 @@ const config = () => ({
 });
 
 const plan = (extra = {}, offering = 'github-hosted-4vcpu', cfg = config()) =>
-  planSlot(parseCohortConfig(cfg), { offering, slotIndex: 0, slotId: 'a1-202612091031-3f9a', editId: 'edit-1', routes, ...extra });
+  planSlot(parseCohortConfig(cfg), { offering, slotIndex: 0, slotId: 'a1-20261209-3f9a', editId: 'edit-1', routes, ...extra });
 
 test('armOrderFor puts the cold arm first on even slots and reverses on odd slots (ABBA)', () => {
   const arms = [{ arm: 'cold' }, { arm: 'warm', backend: 'depot-cache' }];
@@ -49,7 +49,7 @@ test('armOrderFor puts the cold arm first on even slots and reverses on odd slot
 
 test('planSlot builds one prime per warm arm and the measured arms in the alternated order', () => {
   const even = plan();
-  assert.equal(even.slotId, 'a1-202612091031-3f9a');
+  assert.equal(even.slotId, 'a1-20261209-3f9a');
   assert.deepEqual(even.arms.map((a) => [a.arm, a.armOrder, a.backend]), [['cold', 1, null], ['warm', 2, 'github-actions-cache']]);
   assert.deepEqual(even.primes.map((p) => [p.arm, p.armOrder, p.backend]), [['warm', 2, 'github-actions-cache']]);
   assert.deepEqual(even.primes[0].inputs.phase, 'prime');
@@ -62,7 +62,7 @@ test('planSlot builds one prime per warm arm and the measured arms in the altern
 test('every arm of a slot carries the same slotId, editId, cohort, workload and route', () => {
   const p = plan();
   for (const a of [...p.primes, ...p.arms]) {
-    assert.equal(a.inputs.slotId, 'a1-202612091031-3f9a');
+    assert.equal(a.inputs.slotId, 'a1-20261209-3f9a');
     assert.equal(a.inputs.editId, 'edit-1');
     assert.equal(a.inputs.cohort, 'A1');
     assert.equal(a.inputs.workload, 'node-typescript');
@@ -79,6 +79,18 @@ test('an arm may override the label (a Namespace cache volume is a label), the c
   assert.equal(p.arms[0].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16"');
   assert.equal(p.arms[1].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16-with-cache"');
   assert.equal(p.primes[0].inputs.runsOn, '"nscloud-ubuntu-24.04-amd64-4x16-with-cache"');
+});
+
+test('runsOn may be a label array, sent as JSON, for a private runner group', () => {
+  const cfg = config();
+  cfg.offerings[0] = { route: 'ci-router-aws-ec2-4vcpu', routed: true, runsOn: ['ci-router', '4cpu', 'pilot-ubicloud'], estimatedUsdPerRun: 0.04, arms: [{ arm: 'cold' }, { arm: 'warm', backend: 'ci-router-geo-cache' }] };
+  const p = planSlot(parseCohortConfig(cfg), { offering: 'ci-router-aws-ec2-4vcpu', slotIndex: 0, slotId: 'a1-20261209-03', editId: 'e07', routes });
+  assert.equal(p.arms[0].inputs.runsOn, '["ci-router","4cpu","pilot-ubicloud"]');
+  for (const bad of [[], ['a', 'b', 'c', 'd', 'e', 'f'], ['a b'], [1], 'a b', {}]) {
+    const c = config();
+    c.offerings[0].runsOn = bad;
+    assert.throws(() => parseCohortConfig(c), /runsOn/, JSON.stringify(bad));
+  }
 });
 
 test('dispatchBody carries the ref and the string inputs, and the run name matches the shared job name', () => {
@@ -140,9 +152,23 @@ test('checkCaps refuses above the arm cap and above the USD cap, and demands bot
 });
 
 test('defaultSlotId is lowercase, unique per call and within the id limits', () => {
-  const a = defaultSlotId('A1', new Date('2026-12-09T10:31:00Z'), () => 'ab12');
-  assert.equal(a, 'a1-202612091031-ab12');
+  const a = defaultSlotId('A1', new Date('2026-12-09T10:31:00Z'), () => 'ab12cd');
+  assert.equal(a, 'a1-20261209-ab12cd');
   assert.notEqual(defaultSlotId('A1', new Date(), undefined), defaultSlotId('A1', new Date(), undefined));
+});
+
+test('default ids pass the repository identifier scan: no 40-hex sha, no long digit run, no slug shape', () => {
+  for (let i = 0; i < 200; i++) {
+    const slot = defaultSlotId('A1');
+    const edit = defaultEditId();
+    for (const id of [slot, edit]) {
+      assert.doesNotMatch(id, /[0-9a-f]{40}/);
+      assert.doesNotMatch(id, /[0-9]{9,}/);
+      assert.doesNotMatch(id, /\//);
+    }
+    assert.match(slot, /^a1-[0-9]{8}-[0-9a-f]{6}$/);
+    assert.match(edit, /^e[0-9a-f]{4}$/);
+  }
 });
 
 // ---- runSlot against a fake GitHub
@@ -198,7 +224,7 @@ test('runSlot primes first, dispatches the arms in the alternated order, waits a
     ['measure', 'warm', 1, 9001, 'success'],
     ['measure', 'cold', 2, 9002, 'success'],
   ]);
-  assert.equal(out.slotId, 'a1-202612091031-3f9a');
+  assert.equal(out.slotId, 'a1-20261209-3f9a');
   assert.ok(gh.calls.every((c) => c.auth === 'Bearer tok-not-printed'));
 });
 

@@ -447,7 +447,7 @@ test('the artifact the in-job scripts write is the artifact the collector reads'
   assert.equal(a.cacheKey, 'repush-a1-1-blacksmith-sticky-disk-node-typescript');
 });
 
-test('main collects runs through the API, reads artifacts from disk, and writes one file per slot plus the checks', async () => {
+test('main collects public runs into results/<suite>/<run>-<attempt>.jsonl and the checks beside, not under results', async () => {
   const { main } = await import('./repush-collect.mjs');
   const arts = mkdtempSync(join(tmpdir(), 'arts-'));
   const out = mkdtempSync(join(tmpdir(), 'out-'));
@@ -469,13 +469,45 @@ test('main collects runs through the API, reads artifacts from disk, and writes 
     return { ok: true, status: 200, json: async () => (m[2] ? { total_count: f.jobs.length, jobs: f.jobs } : f.run) };
   };
   await main(['--runs', '100,101', '--artifacts', arts, '--out', out, '--receipts', receipts], { GITHUB_TOKEN: 'tok', GITHUB_API_URL: 'https://api.github.com' }, { fetchFn });
-  const dir = join(out, 'repush', '0.2.0');
-  assert.deepEqual(readdirSync(dir).sort(), ['a1-1.jsonl', 'checks.json']);
-  const rows = readFileSync(join(dir, 'a1-1.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const dir = join(out, 'results', '0.2.0');
+  assert.deepEqual(readdirSync(dir).sort(), ['100-1.jsonl', '101-1.jsonl']);
+  assert.deepEqual(readdirSync(out).sort(), ['repush-checks.json', 'results']);
+  const rows = ['100-1.jsonl', '101-1.jsonl'].map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8').trim()));
   assert.deepEqual(rows.map((r) => [r.arm, r.armOrder, r.reuse.status]), [['cold', 1, 'unproven'], ['warm', 2, 'proven']]);
-  const checks = JSON.parse(readFileSync(join(dir, 'checks.json'), 'utf8'));
+  const checks = JSON.parse(readFileSync(join(out, 'repush-checks.json'), 'utf8'));
   assert.deepEqual(checks.checks, []);
   assert.deepEqual(checks.runs, [100, 101]);
   assert.ok(seen.every((u) => u.startsWith('https://api.github.com/repos/ci-router/benchmark/')));
   assert.ok(!JSON.stringify(checks).includes('tok'));
+});
+
+test('main puts rows of a private repository in internal/<suite>/repush.jsonl, never under results', async () => {
+  const { main } = await import('./repush-collect.mjs');
+  const arts = mkdtempSync(join(tmpdir(), 'arts-'));
+  const out = mkdtempSync(join(tmpdir(), 'out-'));
+  const priv = { run: { head_repository: { full_name: 'ci-router/benchmark-internal' } } };
+  const fixtures = { 100: run(100, { identity: { arm: 'cold', armOrder: 1, backend: null }, ...priv }), 101: run(101, priv) };
+  const fetchFn = async (url) => {
+    const m = /\/actions\/runs\/(\d+)(\/attempts\/1\/jobs)?$/.exec(new URL(url).pathname);
+    const f = fixtures[m[1]];
+    return { ok: true, status: 200, json: async () => (m[2] ? { total_count: f.jobs.length, jobs: f.jobs } : f.run) };
+  };
+  await main(['--runs', '100,101', '--artifacts', arts, '--out', out, '--repo', 'ci-router/benchmark-internal', '--visibility', 'private'], { GITHUB_TOKEN: 'tok' }, { fetchFn });
+  assert.deepEqual(readdirSync(out).sort(), ['internal', 'repush-checks.json']);
+  const rows = readFileSync(join(out, 'internal', '0.2.0', 'repush.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((r) => [r.runId, r.runUrl, r.runRef.evidence]), [[100, null, 'redacted-run'], [101, null, 'redacted-run']]);
+});
+
+test('reuse reasons and evidence are fixed short tokens: no digit runs, no slashes, no hashes', () => {
+  const cache = [null, { hit: false, restoreBytes: 0, markerMatch: false }, { hit: true, restoreBytes: 9, markerMatch: true }, { hit: null, restoreBytes: null, markerMatch: null }];
+  const receipts = [null, { volume: { restored: false }, cache: { upgraded: false, restoreBytes: 5 }, pool: { claimId: null }, fork: { parentId: null }, snapshot: { resumed: false } }, { volume: { restored: true }, cache: { upgraded: true, restoreBytes: 5 }, pool: { claimId: 'x' }, fork: { parentId: 'y' }, snapshot: { resumed: true } }];
+  for (const backend of ['ci-router-geo-cache', 'ci-router-sticky-volume', 'ci-router-fork-warm', 'ci-router-stopped-pool', 'ci-router-snapshot-resume', 'github-actions-cache', 'depot-cache', 'blacksmith-sticky-disk', 'namespace-cache-volume']) {
+    for (const c of cache) for (const receipt of receipts) for (const conclusion of ['success', 'failure', null]) {
+      const r = deriveReuse({ arm: 'warm', backend, conclusion, artifact: c ? artifactFor({ cache: c }) : null, receipt });
+      for (const t of [...r.evidence, ...(r.reason ? [r.reason] : [])]) {
+        assert.match(t, /^[a-z][A-Za-z0-9.>-]{1,40}$/, t);
+        assert.doesNotMatch(t, /[0-9]{4,}/);
+      }
+    }
+  }
 });

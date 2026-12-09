@@ -209,10 +209,20 @@ export async function runSlot(plan, ctx, deps = {}) {
     const sentAt = now();
     const res = await call(`/actions/workflows/${plan.workflow}/dispatches`, { method: 'POST', body: JSON.stringify(dispatchBody(plan, run)) });
     if (!res.ok) fail(`dispatch of ${run.runName} answered ${res.status}`);
-    return { ...run, sentAt, dispatchedAt: now() };
+    // GitHub answers a dispatch with the run id (200) or, on older behaviour, with nothing (204).
+    let runId = null;
+    if (res.status === 200) {
+      const body = await res.json().catch(() => null);
+      if (Number.isSafeInteger(body?.workflow_run_id) && body.workflow_run_id > 0) runId = body.workflow_run_id;
+    }
+    return { ...run, sentAt, dispatchedAt: now(), runId };
   };
 
   const locate = async (sent) => {
+    if (sent.runId !== null) {
+      claimed.add(sent.runId);
+      return sent.runId;
+    }
     const created = new Date(sent.sentAt - 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
     const query = new URLSearchParams({ event: 'workflow_dispatch', branch: plan.ref, created: `>=${created}`, per_page: '50' });
     let waited = 0;
@@ -234,12 +244,13 @@ export async function runSlot(plan, ctx, deps = {}) {
     }
   };
 
-  const finish = async (runId) => {
+  const finish = async (runId, expectedName) => {
     let waited = 0;
     for (;;) {
       const res = await call(`/actions/runs/${runId}`);
       if (!res.ok) fail(`run ${runId} answered ${res.status}`);
       const body = await res.json();
+      if (typeof body?.display_title === 'string' && body.display_title !== expectedName) fail(`run ${runId} is not the run it dispatched`);
       if (body?.status === 'completed') return typeof body.conclusion === 'string' ? body.conclusion : null;
       if (waited >= timeoutMs) fail(`timed out waiting for run ${runId}`);
       await sleep(pollMs);
@@ -261,7 +272,7 @@ export async function runSlot(plan, ctx, deps = {}) {
   for (const prime of plan.primes) {
     const sent = await dispatch(prime);
     const runId = await locate(sent);
-    const conclusion = await finish(runId);
+    const conclusion = await finish(runId, sent.runName);
     runs.push(summary(sent, runId, conclusion));
     if (conclusion !== 'success') fail(`the ${prime.backend} prime ended ${conclusion} (run ${runId}); no measured arm was dispatched`);
   }
@@ -270,7 +281,7 @@ export async function runSlot(plan, ctx, deps = {}) {
   for (const arm of plan.arms) sentArms.push(await dispatch(arm));
   const ids = [];
   for (const sent of sentArms) ids.push(await locate(sent));
-  const conclusions = await Promise.all(ids.map((id) => finish(id)));
+  const conclusions = await Promise.all(ids.map((id, i) => finish(id, sentArms[i].runName)));
   sentArms.forEach((sent, i) => runs.push(summary(sent, ids[i], conclusions[i])));
 
   const windowSeconds = (sentArms.at(-1).dispatchedAt - sentArms[0].dispatchedAt) / 1000;

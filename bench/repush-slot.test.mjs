@@ -147,7 +147,7 @@ test('defaultSlotId is lowercase, unique per call and within the id limits', () 
 
 // ---- runSlot against a fake GitHub
 
-function fakeGitHub({ conclusion = () => 'success', hide = () => false } = {}) {
+function fakeGitHub({ conclusion = () => 'success', hide = () => false, returnRunId = false, titleOf = (r) => r.display_title } = {}) {
   const calls = [];
   const runs = [];
   let next = 9000;
@@ -166,7 +166,10 @@ function fakeGitHub({ conclusion = () => 'success', hide = () => false } = {}) {
         arm: i.arm,
         polls: 0,
       });
-      return { ok: true, status: 204, json: async () => ({}) };
+      const r = runs.at(-1);
+      return returnRunId
+        ? { ok: true, status: 200, json: async () => ({ workflow_run_id: r.id, run_url: 'x', html_url: 'y' }) }
+        : { ok: true, status: 204, json: async () => ({}) };
     }
     if (method === 'GET' && u.pathname === '/repos/ci-router/benchmark/actions/workflows/repush.yml/runs') {
       return json(200, { workflow_runs: runs.filter((r) => !hide(r)).map((r) => ({ id: r.id, display_title: r.display_title, event: 'workflow_dispatch', head_branch: 'main', status: 'queued' })) });
@@ -175,7 +178,7 @@ function fakeGitHub({ conclusion = () => 'success', hide = () => false } = {}) {
     if (method === 'GET' && m) {
       const r = runs.find((x) => x.id === Number(m[1]));
       r.polls += 1;
-      return json(200, { id: r.id, status: r.polls < 2 ? 'in_progress' : 'completed', conclusion: r.polls < 2 ? null : conclusion(r) });
+      return json(200, { id: r.id, display_title: titleOf(r), status: r.polls < 2 ? 'in_progress' : 'completed', conclusion: r.polls < 2 ? null : conclusion(r) });
     }
     return json(404, {});
   };
@@ -217,6 +220,15 @@ test('a failed measured arm is returned, never dropped, and the others still fin
   const gh = fakeGitHub({ conclusion: (r) => (r.arm === 'warm' && r.phase === 'measure' ? 'failure' : 'success') });
   const out = await runSlot(plan(), ctx, deps(gh));
   assert.deepEqual(out.runs.filter((r) => r.phase === 'measure').map((r) => [r.arm, r.conclusion]), [['cold', 'success'], ['warm', 'failure']]);
+});
+
+test('runSlot uses the run id the dispatch answers with, checks its title, and does not search the run list', async () => {
+  const gh = fakeGitHub({ returnRunId: true });
+  const out = await runSlot(plan(), ctx, deps(gh));
+  assert.deepEqual(out.runs.map((r) => r.runId), [9000, 9001, 9002]);
+  assert.ok(!gh.calls.some((c) => c.path.endsWith('/repush.yml/runs')));
+  const wrong = fakeGitHub({ returnRunId: true, titleOf: () => 'repush measure A1 someone-else warm 2 depot-cache e-1 other-route' });
+  await assert.rejects(() => runSlot(plan(), ctx, deps(wrong)), /not the run it dispatched/);
 });
 
 test('runSlot gives up, naming the arm, when GitHub never shows the dispatched run', async () => {

@@ -217,12 +217,13 @@ test('parseReceipts keeps known fields only and ignores what it cannot trust', (
       null,
     ],
   });
-  assert.deepEqual(map.get(11), { volume: { restored: true }, cache: { upgraded: true, restoreBytes: 5 }, pool: { claimId: 'c-1' }, fork: { parentId: 'p-1' }, snapshot: { resumed: true } });
-  assert.deepEqual(map.get(12), { volume: null, cache: { upgraded: null, restoreBytes: null }, pool: null, fork: null, snapshot: null });
+  assert.deepEqual(map.get(11), { volume: { restored: true }, cache: { upgraded: true, restoreBytes: 5 }, pool: { claimId: 'c-1' }, fork: { parentId: 'p-1' }, snapshot: { resumed: true }, rebound: null, createAttempted: null });
+  assert.deepEqual(map.get(12), { volume: null, cache: { upgraded: null, restoreBytes: null }, pool: null, fork: null, snapshot: null, rebound: null, createAttempted: null });
   assert.deepEqual(map.get(13).pool, { claimId: null });
   assert.equal(map.has(14), false, 'a run id that appears twice is ambiguous');
   assert.equal(map.size, 3);
   assert.equal(parseReceipts([{ runId: 5, volume: { restored: false } }]).get(5).volume.restored, false);
+  assert.deepEqual([parseReceipts([{ runId: 6, rebound: true, createAttempted: false }]).get(6)].map((r) => [r.rebound, r.createAttempted]), [[true, false]]);
   assert.equal(parseReceipts('nope').size, 0);
   assert.equal(parseReceipts(null).size, 0);
 });
@@ -374,6 +375,16 @@ test('a row with no artifact takes its workload from the other arm of the slot, 
   const coldTs = artifactFor({ ...coldId, cacheKey: null, cache: { hit: null, restoreBytes: null, markerMatch: null, ours: null } });
   const mixed = build([cold(), run(101)], { readArtifact: (p) => (p.includes('-warm-') ? warmDeps : coldTs) });
   assert.ok(mixed.checks.some((c) => c.check === 'slot-workload-mismatch'));
+});
+
+test('an arm whose receipt says it ran on a runner booted for another job is flagged, and kept as a row', () => {
+  const crossed = build([run(101)], { receipts: new Map([[101, { volume: null, cache: null, pool: null, fork: null, snapshot: null, rebound: true, createAttempted: true }]]) });
+  assert.equal(crossed.rows.length, 1);
+  assert.ok(crossed.checks.some((c) => c.check === 'arm-runner-rebound' && c.runId === 101));
+  const noVm = build([run(101)], { receipts: new Map([[101, { volume: null, cache: null, pool: null, fork: null, snapshot: null, rebound: null, createAttempted: false }]]) });
+  assert.ok(noVm.checks.some((c) => c.check === 'arm-runner-rebound'));
+  const own = build([run(101)], { receipts: new Map([[101, { volume: null, cache: null, pool: null, fork: null, snapshot: null, rebound: false, createAttempted: true }]]) });
+  assert.ok(!own.checks.some((c) => c.check === 'arm-runner-rebound'));
 });
 
 test('a warm arm that fell back is a row with status fallback and its reason, never dropped', () => {

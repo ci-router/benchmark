@@ -125,6 +125,8 @@ export function parseReceipts(raw) {
       pool: obj(r.pool) ? { claimId: token(r.pool.claimId) } : null,
       fork: obj(r.fork) ? { parentId: token(r.fork.parentId) } : null,
       snapshot: obj(r.snapshot) ? { resumed: bool(r.snapshot.resumed) } : null,
+      rebound: bool(r.rebound),
+      createAttempted: bool(r.createAttempted),
     });
   }
   return map;
@@ -349,6 +351,7 @@ export function buildRepushRows(runs, ctx) {
       const receipt = receipts.get(run.id) ?? null;
       const conclusion = CONCLUSIONS.has(job.conclusion) ? job.conclusion : null;
       const reuse = deriveReuse({ arm: id.arm, backend: id.backend, conclusion, artifact, receipt });
+      if (receipt && (receipt.rebound === true || receipt.createAttempted === false)) flag('arm-runner-rebound', { runId: run.id, slotId: id.slotId });
 
       if (!warm) {
         if (MECHANISM_STEPS.some((n) => stepConclusionRan(job.steps, n))) flag('cold-arm-ran-cache-step', { runId: run.id, slotId: id.slotId });

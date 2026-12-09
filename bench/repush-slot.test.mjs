@@ -299,9 +299,9 @@ test('a sequential slot dispatches each arm only after the previous arm has fini
   const out = await runSlot({ ...plan({ slotIndex: 1 }), sequential: true }, ctx, deps(gh));
   assert.deepEqual(posts(gh), ['prime:warm:1', 'measure:warm:1', 'measure:cold:2']);
   const secondPost = gh.calls.findLastIndex((c) => c.method === 'POST');
-  const firstDone = gh.calls.findLastIndex((c, i) => i < secondPost && c.path.endsWith('/runs/9001'));
-  assert.ok(firstDone > gh.calls.findIndex((c) => c.method === 'POST' && c.body.inputs.arm === 'warm' && c.body.inputs.phase === 'measure'));
-  assert.equal(gh.runs.find((r) => r.id === 9001).polls >= 2, true);
+  const firstPolls = gh.calls.map((c, i) => (c.path.endsWith('/runs/9001') ? i : -1)).filter((i) => i >= 0);
+  assert.ok(firstPolls.length >= 2, 'the first arm is polled to completion');
+  assert.ok(firstPolls.at(1) < secondPost, 'the second arm is dispatched after the first arm completed');
   assert.equal(out.sequential, true);
   assert.deepEqual(out.runs.map((r) => [r.phase, r.arm, r.runId, r.conclusion]), [['prime', 'warm', 9000, 'success'], ['measure', 'warm', 9001, 'success'], ['measure', 'cold', 9002, 'success']]);
 });

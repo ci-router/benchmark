@@ -163,7 +163,8 @@ export function score(rows, opts) {
   const { suite, workloads, routes, timeBaselines = {}, costBaseline = null, cacheMode = 'cold', timingMethod = 'github-job-full-v2' } = opts;
   if (!TIMING_METHODS.includes(timingMethod)) throw new Error(`unknown timing method: ${timingMethod}`);
   if (!CACHE_MODES.includes(cacheMode)) throw new Error('cacheMode must be cold or warm');
-  const suiteRows = rows.filter((r) => r && typeof r === 'object' && r.suite === suite && cacheModeOf(r) === cacheMode);
+  // A row with a scenario (the re-push scenario) belongs to a paired view, never to a cold or warm score.
+  const suiteRows = rows.filter((r) => r && typeof r === 'object' && r.scenario === undefined && r.suite === suite && cacheModeOf(r) === cacheMode);
   const routeIds = new Set([...routes.map((r) => r.id), ...suiteRows.map((r) => r.route)]);
   const vcpuOf = new Map(routes.map((r) => [r.id, r.vcpu]));
 

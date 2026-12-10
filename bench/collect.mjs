@@ -59,9 +59,9 @@ export function readRouteCaches(path) {
   return caches;
 }
 
-/** The valid workload ids: directories under workloads/, except the re-push-only ones. */
+/** The valid workload ids: directories under workloads/, except the re-push-only and internal-only ones. */
 export function readWorkloadIds(dir) {
-  return new Set(readdirSync(dir).filter((n) => ID_RE.test(n) && statSync(join(dir, n)).isDirectory() && !existsSync(join(dir, n, 'repush-only'))));
+  return new Set(readdirSync(dir).filter((n) => ID_RE.test(n) && statSync(join(dir, n)).isDirectory() && !existsSync(join(dir, n, 'repush-only')) && !existsSync(join(dir, n, 'internal-only'))));
 }
 
 export function readSuiteVersion(path) {

@@ -438,6 +438,13 @@ attempt), the collector `bench/repush-collect.mjs`. Cohort configs live in
   `plan.mjs` and the collector's workload list skip it, it is absent from `suite.json`
   and `schedule.json`, and the benchmark workflow can neither plan nor collect it.
   Suite 0.2.0 is unchanged.
+- `rust-sccache` (private pilot only, not a suite workload; SYL-778): a release build of ripgrep 15.2.0
+  (`e89fff89ac9af12e8d4ce9d5fd07beb408ca730f`) with Rust 1.98.0 and a pinned sccache 0.21.0 as `RUSTC_WRAPPER`, from an
+  empty `target` directory. It exists to prove a provider's own compiler cache (Depot Cache: a sandbox that has it sets
+  `SCCACHE_WEBDAV_ENDPOINT`): `work.sh` prints `sccache --show-stats`, whose `Cache location` says where the hits came from
+  (`webdav` for the remote store, `Local disk` for the restored directory). It is not scored: its directory holds an
+  `internal-only` file, so `plan.mjs` and the collector skip it, and it is absent from `suite.json` and `schedule.json`.
+  Suite 0.2.0 is unchanged.
 
 ### The arms
 

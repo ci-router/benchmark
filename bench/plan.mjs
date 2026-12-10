@@ -149,11 +149,12 @@ export function assertScheduledFreeBaseline(routes, workloads, config) {
 
 /**
  * Names of the directories under workloads/ that are valid workload ids. A directory with a `repush-only`
- * file belongs to the re-push scenario and is never a benchmark workload.
+ * file belongs to the re-push scenario, and one with an `internal-only` file to the private pilot; neither is ever a
+ * public benchmark workload.
  */
 export function listWorkloads(dir) {
   return readdirSync(dir)
-    .filter((name) => ID_RE.test(name) && statSync(join(dir, name)).isDirectory() && !existsSync(join(dir, name, 'repush-only')))
+    .filter((name) => ID_RE.test(name) && statSync(join(dir, name)).isDirectory() && !existsSync(join(dir, name, 'repush-only')) && !existsSync(join(dir, name, 'internal-only')))
     .sort();
 }
 

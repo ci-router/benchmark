@@ -90,5 +90,12 @@
       "file": "cache-paths-nx-db.txt",
       "note": "Nx 20.1.3 keeps its task-cache index (sqlite, table cache_outputs) in .nx/workspace-data, outside .nx/cache. Transferring .nx/cache without it restores no task (0 of 9 in the qualification); with it, 4 of 9 tasks are restored. A machine-trusted index is not a supported portable store: use only as a labelled transfer-potential experiment."
     }
-  }
+  },
+  "preserve": [
+    ".nx",
+    "**/node_modules",
+    "packages/*/build",
+    "packages/*/dist-ts",
+    "packages/*/coverage"
+  ]
 }

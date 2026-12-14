@@ -12,22 +12,55 @@ inc_arm() {
   esac
 }
 
-# Where the per-phase artifact and its inputs are written. Outside the checkout and outside the cache paths.
+# Where the per-phase artifact and its inputs are written. Outside the checkout and outside the cache paths. Only phase.json
+# may leave the machine; every other file here is local scratch (raw output, absolute paths).
 inc_out() {
   printf '%s\n' "${INC_OUT:-$(bench_dir)/incremental-out/$1}"
 }
 
-# Put the checkout at the exact A (seedA) or B (coldB, warmB, automaticB) commit, in place and without disturbing state that
-# was restored into the directory before setup. The directory may be empty, hold only restored build outputs and caches, or
-# already be a checkout of A. Only tracked files whose content differs from the target commit are rewritten; untracked build
-# outputs and caches survive, unchanged inputs keep their modification times, and no time is ever set by hand.
-# Usage: inc_checkout <fixture.json> <repo-root> <arm> <dir>
+# Refuse, before anything is created or changed, a bench directory or checkout an automaticB phase must not use: under a
+# .cache directory, directly or through a symlink (the canonical path is checked). Plain shell, so it runs before any tool
+# is installed. Usage: inc_guard_path <arm> <path>...
+inc_guard_path() {
+  arm=$1
+  shift
+  [ "$arm" = automaticB ] || return 0
+  for p in "$@"; do
+    for candidate in "$p" "$(realpath -m -- "$p")"; do
+      case "/$candidate/" in
+        */.cache/*)
+          echo "an automaticB checkout must not live under a .cache directory, directly or through a symlink" >&2
+          return 1
+          ;;
+      esac
+    done
+  done
+}
+
+# The checkout directory name a fixture declares, read without Node. Usage: inc_checkout_name <fixture.json>
+inc_checkout_name() {
+  sed -n 's/^ *"checkout": *"\([^"]*\)".*/\1/p' "$1"
+}
+
+# Put the checkout at the exact A (seedA) or B (coldB, warmB, automaticB) commit, in place. The directory may be empty,
+# hold only restored cache and output state, or already be a checkout of A. What happens to what is there:
+#   - tracked files whose content differs from the commit are rewritten; unchanged inputs keep their inode and time, and no
+#     time is ever set by hand;
+#   - the index, sparse-checkout and skip-worktree/assume-unchanged flags of a restored .git are discarded, so a tracked
+#     edit cannot hide;
+#   - every untracked file, ignored or not, EXCEPT the fixture's declared cache and output state (fixture.json "preserve")
+#     is deleted and listed in checkout-clean.json, because an untracked .cargo/config or vitest.config.ts changes what
+#     tracked code builds or tests. This includes an untracked directory standing where a tracked file belongs: it is
+#     removed and the tracked file is written in its place;
+#   - the result must equal the pinned tree, with no flags, no diff and nothing untracked outside the preserve list.
+# Usage: inc_checkout <fixture.json> <repo-root> <arm> <dir> <out-dir>
 # The checkout keeps A as the parent of B, so Nx can compute the affected projects from the two real commits.
 inc_checkout() {
   fixture=$1
   root=$2
   arm=$3
   src=$4
+  out=$5
   repo=$(node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field repository)
   a=$(node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field a.commit)
   b=$(node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field b.commit)
@@ -38,6 +71,8 @@ inc_checkout() {
   else
     git -C "$src" remote add origin "$repo"
   fi
+  git -C "$src" config core.sparseCheckout false
+  rm -f "$src/.git/info/sparse-checkout" "$src/.git/index"
   git -C "$src" fetch -q --depth 2 origin "$b"
   git -C "$src" cat-file -e "$a^{commit}"
   if [ "$arm" = seedA ]; then
@@ -47,6 +82,7 @@ inc_checkout() {
   fi
   git -C "$src" reset -q --mixed "$target"
   git -C "$src" update-index -q --refresh || true
+  node "$root/bench/incremental.mjs" checkout-clean --fixture "$fixture" --repo "$src" --out "$out"
   git -C "$src" checkout -q -- .
   git -C "$src" checkout -q --detach "$target"
   node "$root/bench/incremental.mjs" verify-git --fixture "$fixture" --repo "$src" --arm "$arm"

@@ -16,6 +16,7 @@ arm=$(inc_arm "${1:-}")
 fixture="$here/fixture.json"
 
 dir=$(bench_dir)
+inc_guard_path "$arm" "$dir" "$dir/$(inc_checkout_name "$fixture")"
 mkdir -p "$dir"
 
 ensure_cmd curl curl
@@ -59,7 +60,7 @@ corepack enable --install-directory "$dir/node/bin" pnpm
 corepack prepare "pnpm@${pnpm_version}" --activate
 
 inc_install_harness "$here" "$dir"
-inc_checkout "$fixture" "$root" "$arm" "$dir/$(field checkout)"
+inc_checkout "$fixture" "$root" "$arm" "$dir/$(field checkout)" "$(inc_out "$arm")"
 
 cd "$dir/$(field checkout)"
 projects=$(node "$root/bench/incremental.mjs" scope-filters --fixture "$fixture")

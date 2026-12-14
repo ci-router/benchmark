@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -529,7 +529,7 @@ test('every selected Rust package must have executed tests, except the packages 
 });
 
 test('compareB fails when cold and warm executed different tests', () => {
-  const mk = (arm, digest) => ({ arm, commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: digest, executed: 3 }, doctest: { passed: 1 } } });
+  const mk = (arm, digest) => ({ arm, status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: digest, executed: 3 }, doctest: { passed: 1 } } });
   assert.deepEqual(inc.compareB(mk('coldB', 'x'), mk('warmB', 'x')), []);
   assert.deepEqual(inc.compareB(mk('coldB', 'x'), mk('warmB', 'y')), ['executed test ids differ']);
   const ts = (arm, d) => ({ ...mk(arm, 'x'), tests: { byProject: { p: { executed: 2, idsDigest: d } } } });
@@ -566,6 +566,7 @@ function tsOut(tasksLog, vitest) {
   writeFileSync(join(out, 'build.stdout'), ' NX   Nx Cloud manually disabled\n> nx run @tanstack/react-query:build\n');
   writeFileSync(join(out, 'test.stdout'), ` NX   Nx Cloud manually disabled\n${tasksLog}\n`);
   writeFileSync(join(out, 'selection.json'), JSON.stringify({ mode: 'affected', projects: tsFixture.expectedAffected }));
+  writeFileSync(join(out, 'nx-env.json'), JSON.stringify({ NX_NO_CLOUD: 'true', NX_DAEMON: 'false' }));
   writeFileSync(join(out, 'state.json'), JSON.stringify({ kind: 'ts', nxCacheEntries: 3, present: true }));
   for (const [project, count] of Object.entries(vitest)) writeFileSync(join(out, 'vitest', `${project.replace(/\W/g, '_')}.json`), JSON.stringify({ project, tests: Array.from({ length: count }, (_, i) => ({ id: `t${i}`, state: 'pass', retry: 0 })) }));
   return out;
@@ -623,7 +624,7 @@ test('TS prior state: coldB is refused when Nx cache entries or build outputs ex
 });
 
 test('compareB flags differing commands, selections and tools between cold and warm', () => {
-  const base = { arm: 'coldB', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' } };
+  const base = { arm: 'coldB', status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' } };
   assert.deepEqual(inc.compareB(base, { ...base, arm: 'warmB' }), []);
   assert.deepEqual(inc.compareB(base, { ...base, arm: 'warmB', commandsDigest: 'e' }), ['command digests differ']);
   assert.ok(inc.compareB(base, { ...base, arm: 'warmB', tools: { rustc: '2' }, selection: { packages: ['b'] } }).length === 2);
@@ -697,7 +698,7 @@ test('arms: automaticB is a B arm with the same commands as coldB and warmB, lab
 });
 
 test('compareB pairs the cold control with warmB or automaticB and names the pair, compareAllB never mixes them', () => {
-  const mk = (arm, extra = {}) => ({ arm, armClass: inc.ARM_CLASS[arm], commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: 'x', executed: 3 }, doctest: { passed: 1 } }, ...extra });
+  const mk = (arm, extra = {}) => ({ arm, status: 'ok', armClass: inc.ARM_CLASS[arm], commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: 'x', executed: 3 }, doctest: { passed: 1 } }, ...extra });
   assert.deepEqual(inc.compareB(mk('coldB'), mk('automaticB')), []);
   assert.deepEqual(inc.compareB(mk('coldB'), mk('warmB')), []);
   assert.ok(inc.compareB(mk('warmB'), mk('automaticB')).length > 0, 'only the cold control is a partner');
@@ -809,14 +810,15 @@ function checkoutHarness() {
   const g = gitRepo();
   const f = g.fixture;
   f.repository = 'https://github.com/example/remote.git';
+  f.preserve = ['target', '.nx', 'packages/*/build', 'packages/*/dist-ts'];
   const dir = tmp('inc-co-');
   const cfg = join(dir, 'gitconfig');
   writeFileSync(cfg, `${readFileSync(g.env.GIT_CONFIG_GLOBAL, 'utf8')}[url "file://${g.repo}"]\n\tinsteadOf = https://github.com/example/remote.git\n`);
   const fixture = join(dir, 'fixture.json');
   writeFileSync(fixture, JSON.stringify(f));
   const dest = join(dir, 'dest');
-  const co = (arm) => spawnSync('bash', ['-c', `set -eu; . "${root}/bench/incremental-lib.sh"; inc_checkout "${fixture}" "${root}" "${arm}" "${dest}"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1' } });
-  return { ...g, f, dest, co, dir };
+  const co = (arm) => spawnSync('bash', ['-c', `set -eu; . "${root}/bench/incremental-lib.sh"; inc_checkout "${fixture}" "${root}" "${arm}" "${dest}" "${dir}/out"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1' } });
+  return { ...g, f, dest, co, dir, cleaned: () => JSON.parse(readFileSync(join(dir, 'out', 'checkout-clean.json'), 'utf8')) };
 }
 
 test('inc_checkout: build outputs and caches restored before setup survive, and the checkout is the exact pinned commit with a clean tracked tree', async () => {
@@ -871,4 +873,282 @@ test('inc_checkout: a source file edited in a restored checkout is reset to the 
   const r = h.co('warmB');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+});
+
+// ---------- review round 3: allow-listed state only, effective Nx locations, strict compare, canonical paths
+
+test('inc_checkout removes untracked inputs outside the declared state: an untracked .cargo/config and vitest.config.ts cannot survive', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  mkdirSync(join(h.dest, '.cargo'), { recursive: true });
+  writeFileSync(join(h.dest, '.cargo', 'config'), '[build]\ntarget-dir = "elsewhere"\n');
+  mkdirSync(join(h.dest, 'packages', 'react-query'), { recursive: true });
+  writeFileSync(join(h.dest, 'packages', 'react-query', 'vitest.config.ts'), 'export default {test:{include:[]}}\n');
+  writeFileSync(join(h.dest, 'packages', 'react-query', 'build-notes.txt'), 'not a build output\n');
+  mkdirSync(join(h.dest, 'packages', 'react-query', 'build'), { recursive: true });
+  writeFileSync(join(h.dest, 'packages', 'react-query', 'build', 'index.js'), 'kept');
+  mkdirSync(join(h.dest, 'target', 'debug'), { recursive: true });
+  writeFileSync(join(h.dest, 'target', 'debug', 'x.o'), 'kept');
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const gone of [['.cargo', 'config'], ['packages', 'react-query', 'vitest.config.ts'], ['packages', 'react-query', 'build-notes.txt']]) assert.ok(!existsSync(join(h.dest, ...gone)), gone.join('/'));
+  assert.equal(readFileSync(join(h.dest, 'packages', 'react-query', 'build', 'index.js'), 'utf8'), 'kept');
+  assert.equal(readFileSync(join(h.dest, 'target', 'debug', 'x.o'), 'utf8'), 'kept');
+  const c = h.cleaned();
+  assert.ok(c.removedUntracked.includes('.cargo'), JSON.stringify(c));
+  assert.ok(c.removedUntracked.includes('packages/react-query/vitest.config.ts'));
+  assert.deepEqual(c.preserved, h.f.preserve);
+});
+
+test('verifyGit rejects an untracked file outside the allow-list even when it would not show in git status', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('warmB').status, 0);
+  assert.doesNotThrow(() => inc.verifyGit(h.f, h.dest, 'warmB'));
+  mkdirSync(join(h.dest, 'target'), { recursive: true });
+  writeFileSync(join(h.dest, 'target', 'x.o'), 'ok');
+  assert.doesNotThrow(() => inc.verifyGit(h.f, h.dest, 'warmB'));
+  writeFileSync(join(h.dest, 'vitest.config.ts'), 'x');
+  assert.throws(() => inc.verifyGit(h.f, h.dest, 'warmB'), /untracked files outside/);
+  const ignored = checkoutHarness();
+  assert.equal(ignored.co('warmB').status, 0);
+  writeFileSync(join(ignored.dest, '.gitignore'), 'secret.cfg\n');
+  spawnSync('git', ['-C', ignored.dest, 'update-index', '--assume-unchanged', 'Cargo.lock']);
+  assert.throws(() => inc.verifyGit(ignored.f, ignored.dest, 'warmB'), /skip-worktree or assume-unchanged/);
+});
+
+test('the preserve list matches the declared shapes and nothing else', () => {
+  const patterns = tsFixture.preserve;
+  for (const ok of ['.nx/cache/1', 'node_modules/', 'packages/react-query/node_modules/.bin', 'packages/react-query/build/x.js', 'packages/query-core/dist-ts', 'a/b/node_modules/c']) assert.ok(inc.matchesAllowList(ok, patterns), ok);
+  for (const bad of ['packages/react-query/vitest.config.ts', 'packages/react-query/src/build/x.ts', 'vitest.config.ts', '.nxrc', 'packages/build/x', 'examples/a/build/x']) assert.ok(!inc.matchesAllowList(bad, patterns), bad);
+  assert.deepEqual(inc.cleanExcludes(['target', '**/node_modules', 'packages/*/build']), ['/target', 'node_modules', '/packages/*/build']);
+  assert.throws(() => inc.validateFixture({ ...structuredClone(rustFixture), preserve: ['../x'] }), /preserve/);
+  assert.throws(() => inc.validateFixture({ ...structuredClone(rustFixture), preserve: ['.git/hooks'] }), /preserve/);
+});
+
+test('inc_checkout discards skip-worktree, assume-unchanged and sparse-checkout state of a restored index', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  const lib = join(h.dest, 'crates', 'globset', 'lib.rs');
+  writeFileSync(lib, 'hidden edit\n');
+  spawnSync('git', ['-C', h.dest, 'update-index', '--skip-worktree', 'crates/globset/lib.rs']);
+  spawnSync('git', ['-C', h.dest, 'config', 'core.sparseCheckout', 'true']);
+  mkdirSync(join(h.dest, '.git', 'info'), { recursive: true });
+  writeFileSync(join(h.dest, '.git', 'info', 'sparse-checkout'), '/nothing\n');
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(lib, 'utf8'), 'b\n');
+  const flags = spawnSync('git', ['-C', h.dest, 'ls-files', '-v'], { encoding: 'utf8' }).stdout.split('\n').filter((l) => l && !l.startsWith('H '));
+  assert.deepEqual(flags, []);
+  assert.equal(spawnSync('git', ['-C', h.dest, 'diff', '--quiet', 'HEAD'], {}).status, 0);
+  assert.ok(existsSync(join(h.dest, 'Cargo.lock')));
+});
+
+test('inc_checkout: an untracked directory standing where a tracked file belongs is removed and recorded, then the file is written', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  rmSync(join(h.dest, 'Cargo.lock'));
+  mkdirSync(join(h.dest, 'Cargo.lock'));
+  writeFileSync(join(h.dest, 'Cargo.lock', 'junk'), 'x');
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(h.dest, 'Cargo.lock'), 'utf8'), 'lock\n');
+  assert.ok(h.cleaned().removedUntracked.includes('Cargo.lock'), JSON.stringify(h.cleaned()));
+});
+
+test('the phase records what the checkout removed', () => {
+  const out = tsOut('', {});
+  writeFileSync(join(out, 'checkout-clean.json'), JSON.stringify({ removedUntracked: ['.cargo'], preserved: ['target'] }));
+  assert.deepEqual(inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out }).checkout, { removedUntracked: ['.cargo'], preserved: ['target'] });
+});
+
+// -- effective Nx cache and index in the cold gate
+
+function nxEnv() {
+  const base = tmp('inc-nx-');
+  const src = join(base, 'src');
+  mkdirSync(src);
+  const cache = join(base, 'external-cache');
+  const data = join(base, 'external-data');
+  mkdirSync(join(cache, '123'), { recursive: true });
+  writeFileSync(join(cache, '123', 'out'), 'x');
+  mkdirSync(data);
+  return { base, src, cache, data };
+}
+
+test('Nx directories follow NX_CACHE_DIRECTORY, nx.json and the workspace-data variables', () => {
+  const { src, cache, data } = nxEnv();
+  assert.deepEqual(inc.nxDirsFromEnv(src, {}), { cache: join(src, '.nx', 'cache'), data: join(src, '.nx', 'workspace-data') });
+  assert.deepEqual(inc.nxDirsFromEnv(src, { NX_CACHE_DIRECTORY: cache, NX_WORKSPACE_DATA_DIRECTORY: data }), { cache, data });
+  writeFileSync(join(src, 'nx.json'), JSON.stringify({ cacheDirectory: 'custom/cache' }));
+  assert.equal(inc.nxDirsFromEnv(src, {}).cache, join(src, 'custom', 'cache'));
+  assert.equal(inc.nxDirsFromEnv(src, { NX_PROJECT_GRAPH_CACHE_DIRECTORY: data }).data, data);
+});
+
+test('cold gate: a populated external NX_CACHE_DIRECTORY or index counts as state, so coldB is refused and automaticB records it', () => {
+  const { src, cache, data } = nxEnv();
+  const env = { HOME: src, NX_CACHE_DIRECTORY: cache, NX_WORKSPACE_DATA_DIRECTORY: data };
+  const loc = inc.effectiveLocations(tsFixture, { src, bench: src, env });
+  assert.equal(loc.paths.nxCache, cache);
+  assert.equal(loc.paths.nxData, data);
+  assert.equal(loc.locations.find((l) => l.role === 'nx-cache').files, 1);
+  const state = inc.priorState(tsFixture, src, { nxCache: loc.paths.nxCache, nxData: loc.paths.nxData, env });
+  assert.equal(state.nxCacheEntries, 1);
+  assert.equal(state.present, true);
+  assert.throws(() => inc.assertColdState('coldB', state), /cold control/);
+  assert.equal(inc.priorState(tsFixture, src, { env }).present, false, 'the in-checkout default location is empty');
+  assert.doesNotThrow(() => inc.assertColdState('automaticB', state));
+});
+
+test('the Nx index is read for rows, and an unreadable index is unknown, never empty', () => {
+  const { data } = nxEnv();
+  assert.equal(inc.nxDbRows(data), 0);
+  const make = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e', `const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(${JSON.stringify(join(data, 'x.db'))});d.exec("create table cache_outputs(hash text, code int, created_at text, accessed_at text);insert into cache_outputs values('1',0,'a','b'),('2',0,'a','b')")`]);
+  if (make.status !== 0) return;
+  assert.equal(inc.nxDbRows(data), 2);
+  const state = inc.priorState(tsFixture, data, { nxCache: join(data, 'none'), nxData: data });
+  assert.equal(state.nxDbRows, 2);
+  assert.equal(state.present, true);
+  writeFileSync(join(data, 'x.db'), 'not a database');
+  assert.equal(inc.nxDbRows(data), null);
+});
+
+test('cold control must also restore nothing: a restored Nx task or fresh Cargo artifact fails coldB even with an empty-looking start', () => {
+  const [react, persist] = tsFixture.expectedAffected;
+  const task = (p, r) => `> nx run ${p}:"test:lib"${r ? '  [local cache]' : ''}`;
+  const out = tsOut([task(react, false), task(persist, false)].join('\n'), { [react]: 1, [persist]: 1 });
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ kind: 'ts', nxCacheEntries: 0, present: false }));
+  writeFileSync(join(out, 'build.stdout'), '> nx run @tanstack/query-core:build  [local cache]\n> nx run @tanstack/react-query:build\n');
+  const p = inc.buildPhaseArtifact(tsFixture, 'coldB', out, { src: out });
+  assert.equal(p.checks.coldStartedEmpty, true);
+  assert.equal(p.checks.coldRestoredNothing, false);
+  assert.equal(p.status, 'failed');
+  writeFileSync(join(out, 'build.stdout'), '> nx run @tanstack/react-query:build\n');
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'coldB', out, { src: out }).checks.coldRestoredNothing, true);
+});
+
+// -- compare strictness
+
+function writePhases(phases) {
+  const dir = tmp('inc-cmp-');
+  const paths = {};
+  for (const [name, p] of Object.entries(phases)) {
+    paths[name] = join(dir, `${name}.json`);
+    writeFileSync(paths[name], JSON.stringify(p));
+  }
+  return paths;
+}
+
+const phaseOf = (arm, over = {}) => ({ arm, status: 'ok', armClass: inc.ARM_CLASS[arm], commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: 'x', executed: 1 }, doctest: { passed: 1 } }, environment: { user: arm, home: arm, bench: arm, checkout: arm, machine: arm, id: arm }, ...over });
+
+test('compare requires every phase to be ok: two matching failed phases fail, so does an incomplete one', () => {
+  for (const status of ['failed', 'incomplete']) {
+    assert.deepEqual(inc.compareB(phaseOf('coldB', { status }), phaseOf('warmB', { status })), [`coldB did not pass (status ${status})`, `warmB did not pass (status ${status})`]);
+  }
+  assert.deepEqual(inc.compareB(phaseOf('coldB'), phaseOf('automaticB', { status: 'failed' })), ['automaticB did not pass (status failed)']);
+  assert.deepEqual(inc.compareAllB([phaseOf('coldB'), phaseOf('warmB', { status: 'failed' }), phaseOf('automaticB')]), ['warmB: warmB did not pass (status failed)']);
+});
+
+test('compareAllB with the cold control alone fails', () => {
+  assert.deepEqual(inc.compareAllB([phaseOf('coldB')]), ['neither warmB nor automaticB is present']);
+  assert.deepEqual(inc.compareAllB([phaseOf('warmB')]), ['coldB is missing']);
+  assert.deepEqual(inc.compareAllB([phaseOf('coldB'), phaseOf('warmB')]), []);
+});
+
+test('compare CLI: exactly one partner, matching arm, seed must be a passing seedA, and a missing environment fails', () => {
+  const p = writePhases({ seed: phaseOf('seedA'), cold: phaseOf('coldB'), warm: phaseOf('warmB'), auto: phaseOf('automaticB') });
+  const run = (...a) => node(['compare', ...a]);
+  assert.equal(run('--cold', p.cold, '--warm', p.warm).status, 0);
+  assert.equal(run('--cold', p.cold, '--automatic', p.auto, '--seed', p.seed).status, 0);
+  const both = run('--cold', p.cold, '--warm', p.warm, '--automatic', p.auto);
+  assert.equal(both.status, 1);
+  assert.match(both.stderr, /exactly one/);
+  assert.equal(run('--cold', p.cold).status, 1);
+  assert.match(run('--cold', p.cold, '--warm', p.auto).stderr, /must be a warmB/);
+  assert.match(run('--cold', p.cold, '--automatic', p.warm).stderr, /must be an automaticB/);
+  const noEnv = writePhases({ cold: phaseOf('coldB', { environment: undefined }), warm: phaseOf('warmB'), seed: phaseOf('seedA') });
+  const r = run('--cold', noEnv.cold, '--warm', noEnv.warm, '--seed', noEnv.seed);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /missing-environment/);
+  const noEnvOther = writePhases({ cold: phaseOf('coldB'), warm: phaseOf('warmB', { environment: undefined }), seed: phaseOf('seedA') });
+  assert.match(run('--cold', noEnvOther.cold, '--warm', noEnvOther.warm, '--seed', noEnvOther.seed).stderr, /missing-environment/);
+  const seedBad = writePhases({ cold: phaseOf('coldB'), warm: phaseOf('warmB'), seed: phaseOf('seedA', { status: 'failed' }) });
+  assert.match(run('--cold', seedBad.cold, '--warm', seedBad.warm, '--seed', seedBad.seed).stderr, /seedA did not pass/);
+  const shared = writePhases({ cold: phaseOf('coldB'), warm: phaseOf('warmB', { environment: phaseOf('coldB').environment }), seed: phaseOf('seedA') });
+  assert.match(run('--cold', shared.cold, '--warm', shared.warm, '--seed', shared.seed).stderr, /share environment facets/);
+  assert.deepEqual(inc.distinctEnvironments(undefined, phaseOf('coldB').environment), ['missing-environment']);
+  assert.deepEqual(inc.distinctEnvironments({ user: 'a' }, { user: 'b', home: 'b', bench: 'b', checkout: 'b', machine: 'b' }), ['home', 'bench', 'checkout', 'machine']);
+});
+
+// -- canonical path guard and the upload list
+
+test('automaticB: a symlink into a .cache directory is refused by the canonical-path check, before anything is created', () => {
+  const base = tmp('inc-link-');
+  mkdirSync(join(base, '.cache', 'real'), { recursive: true });
+  symlinkSync(join(base, '.cache', 'real'), join(base, 'link'));
+  const src = join(base, 'link', 'ripgrep');
+  assert.throws(() => inc.assertAutomaticPath('automaticB', src), /\.cache/);
+  assert.throws(() => inc.assertAutomaticPath('automaticB', join(base, 'link')), /\.cache/);
+  assert.doesNotThrow(() => inc.assertAutomaticPath('warmB', src));
+  assert.doesNotThrow(() => inc.assertAutomaticPath('automaticB', join(base, 'plain', 'ripgrep')));
+  assert.ok(inc.canonicalPath(join(base, 'link', 'a', 'b')).includes('/.cache/real/a/b'));
+  const guard = (arm, ...paths) => spawnSync('bash', ['-c', `. "${root}/bench/incremental-lib.sh"; inc_guard_path "$@"`, 'x', arm, ...paths], { encoding: 'utf8' });
+  const bad = guard('automaticB', join(base, 'link'), src);
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /\.cache/);
+  assert.ok(!existsSync(join(base, '.cache', 'real', 'ripgrep')), 'nothing was created');
+  assert.equal(guard('warmB', join(base, 'link'), src).status, 0);
+  assert.equal(guard('automaticB', join(base, 'plain'), join(base, 'plain', 'ripgrep')).status, 0);
+  const cli = node(['assert-path', '--arm', 'automaticB', join(base, 'link')]);
+  assert.equal(cli.status, 1);
+});
+
+test('only phase.json may be uploaded, and it holds no absolute path of the machine', () => {
+  assert.deepEqual(inc.UPLOAD_FILES, ['phase.json']);
+  assert.match(inc.LOCAL_PATHS_FILE, /^local-only-/);
+  assert.equal(node(['artifact-list']).stdout.trim(), 'phase.json');
+  const s = phaseSetup('warmB');
+  assert.equal(s.run().status, 0);
+  assert.ok(existsSync(join(s.out, inc.LOCAL_PATHS_FILE)));
+  assert.ok(readFileSync(join(s.out, inc.LOCAL_PATHS_FILE), 'utf8').includes(s.dir), 'the sidecar is where absolute paths live');
+  const phase = readFileSync(join(s.out, 'phase.json'), 'utf8');
+  assert.ok(!phase.includes(s.dir) && !phase.includes(inc.LOCAL_PATHS_FILE));
+  const doc = readFileSync(join(root, 'bench', 'incremental-lib.sh'), 'utf8');
+  assert.match(doc, /Only phase\.json/);
+});
+
+test('inc_checkout: a symlinked directory or a file standing where a tracked directory belongs is removed, never written through', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  const outside = tmp('inc-outside-');
+  rmSync(join(h.dest, 'crates'), { recursive: true });
+  symlinkSync(outside, join(h.dest, 'crates'));
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(readdirSync(outside), [], 'nothing was written through the symlink');
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+  assert.ok(h.cleaned().removedUntracked.includes('crates'));
+  rmSync(join(h.dest, 'crates'), { recursive: true });
+  writeFileSync(join(h.dest, 'crates'), 'a file');
+  assert.equal(h.co('warmB').status, 0);
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+});
+
+test('Nx cloud is judged by the environment and by remote-cache markers, not by a banner the cloud client may not print', () => {
+  const [react, persist] = tsFixture.expectedAffected;
+  const log = [`> nx run ${react}:"test:lib"`, `> nx run ${persist}:"test:lib"`].join('\n');
+  const mk = () => tsOut(log, { [react]: 1, [persist]: 1 });
+  const quiet = mk();
+  for (const f of ['build.stdout', 'test.stdout']) writeFileSync(join(quiet, f), `${log}\n`);
+  const a = inc.buildPhaseArtifact(tsFixture, 'warmB', quiet, { src: quiet });
+  assert.equal(a.checks.nxCloudDisabled, true);
+  assert.deepEqual(a.nxCloud, { envDisabled: true, daemonDisabled: true, bannerSeen: false, remoteCacheTasks: 0 });
+  const enabled = mk();
+  writeFileSync(join(enabled, 'nx-env.json'), JSON.stringify({ NX_NO_CLOUD: null, NX_DAEMON: 'false' }));
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', enabled, { src: enabled }).checks.nxCloudDisabled, false);
+  const daemon = mk();
+  writeFileSync(join(daemon, 'nx-env.json'), JSON.stringify({ NX_NO_CLOUD: 'true', NX_DAEMON: null }));
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', daemon, { src: daemon }).checks.nxCloudDisabled, false);
+  const remote = mk();
+  writeFileSync(join(remote, 'build.stdout'), '> nx run @tanstack/query-core:build  [remote cache]\n');
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', remote, { src: remote }).checks.nxCloudDisabled, false);
 });

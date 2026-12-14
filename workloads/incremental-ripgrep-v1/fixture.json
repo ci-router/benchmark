@@ -115,5 +115,8 @@
   },
   "cachePathsUsedBy": [
     "warmB"
+  ],
+  "preserve": [
+    "target"
   ]
 }

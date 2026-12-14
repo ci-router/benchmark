@@ -17,6 +17,7 @@ fixture="$here/fixture.json"
 field() { node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field "$1"; }
 
 dir=$(bench_dir)
+inc_guard_path "$arm" "$dir" "$dir/$(inc_checkout_name "$fixture")"
 mkdir -p "$dir"
 
 ensure_cmd curl curl
@@ -68,7 +69,7 @@ fi
 inc_write_env "$dir/rust-env.sh" "$dir/cargo/bin" RUSTUP_HOME="$dir/rustup" CARGO_HOME="$dir/cargo" CARGO_TERM_COLOR=never
 
 inc_install_harness "$here" "$dir"
-inc_checkout "$fixture" "$root" "$arm" "$dir/$(field checkout)"
+inc_checkout "$fixture" "$root" "$arm" "$dir/$(field checkout)" "$(inc_out "$arm")"
 
 # shellcheck disable=SC1091
 . "$dir/rust-env.sh"

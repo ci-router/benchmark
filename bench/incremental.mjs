@@ -4,7 +4,7 @@
 // the checks run without a toolchain. No raw logs, hostnames or secrets are ever written to the artifact.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs';
 import { cpus, hostname, arch as osArch, platform } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,12 @@ export const ARMS = ['seedA', 'coldB', 'warmB', 'automaticB'];
  * the platform persists. The two are never pooled.
  */
 export const ARM_CLASS = { seedA: 'seed', coldB: 'control', warmB: 'transfer-potential', automaticB: 'customer-behaviour' };
+/**
+ * The only file of a phase that may leave the machine. Everything else in the out directory is local scratch: raw
+ * stdout, and the sidecar below, which holds unredacted absolute paths so the recorder can find junit and the Nx index.
+ */
+export const UPLOAD_FILES = ['phase.json'];
+export const LOCAL_PATHS_FILE = 'local-only-effective-paths.json';
 export const FIXTURE_SCHEMA = 'incremental-fixture-v1';
 export const PHASE_SCHEMA = 'incremental-phase-v1';
 const SHA1 = /^[0-9a-f]{40}$/;
@@ -70,6 +76,7 @@ export function validateFixture(f) {
   const expected = f.expectedAffected;
   if (!Array.isArray(expected) || expected.length === 0 || expected.some((n) => !scope.includes(n))) bad('expectedAffected must be a non-empty subset of the scope');
   if (expected.length >= scope.length) bad('expectedAffected must be a strict subset of the scope');
+  if (!Array.isArray(f.preserve) || f.preserve.length === 0 || f.preserve.some((x) => typeof x !== 'string' || x === '' || x.startsWith('/') || x.includes('..') || x.startsWith('.git'))) bad('preserve must list the cache and output paths a checkout may keep');
   if (f.testlessPackages !== undefined && (!Array.isArray(f.testlessPackages) || f.testlessPackages.some((n) => !scope.includes(n)))) bad('testlessPackages must be a subset of the scope');
   if (f.arms?.warmB?.measures !== 'transfer-potential' || f.arms?.automaticB?.measures !== 'customer-behaviour') bad('arms must label warmB as transfer-potential and automaticB as customer-behaviour');
   if (!f.tools || typeof f.tools !== 'object') bad('tools');
@@ -96,6 +103,92 @@ function git(repo, args) {
   return r.stdout.trim();
 }
 
+// ---------- the checkout holds only the pinned sources plus declared cache and output state
+
+/** Glob of the preserve list as a regular expression: `*` is one path segment part, a leading double-star segment means at any depth. A match covers everything below it. */
+export function globToRegExp(pattern) {
+  const body = pattern
+    .split('/')
+    .map((seg) => (seg === '**' ? '(?:.*/)?' : `${seg.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}/`))
+    .join('')
+    .replace(/\/$/, '');
+  return new RegExp(`^${body}(?:/.*)?$`);
+}
+
+export function matchesAllowList(path, patterns) {
+  const clean = path.replace(/\/$/, '');
+  return patterns.some((p) => globToRegExp(p).test(clean));
+}
+
+/** The same list as git ignore rules for `git clean -x -e`: anchored at the root unless it starts with a any-depth marker. */
+export function cleanExcludes(patterns) {
+  return patterns.map((p) => (p.startsWith('**/') ? p.slice(3) : `/${p}`));
+}
+
+function gitRaw(repo, args) {
+  return spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+}
+
+/** Every file git sees as untracked, ignored or not. */
+export function untrackedPaths(repo) {
+  const r = gitRaw(repo, ['ls-files', '--others', '-z']);
+  if (r.status !== 0) throw fail('git ls-files failed');
+  return r.stdout.split('\0').filter(Boolean);
+}
+
+export function untrackedOutsideAllowList(repo, patterns) {
+  return untrackedPaths(repo).filter((p) => !matchesAllowList(p, patterns));
+}
+
+/**
+ * Anything standing where a tracked path needs to be: a directory where a tracked file belongs, or a file or a symlink
+ * where a tracked directory belongs (a symlinked directory would let the checkout write outside the repository). They are
+ * removed so the checkout writes what the commit says, and returned by name.
+ */
+export function removeBlockers(repo) {
+  const r = gitRaw(repo, ['ls-files', '-z']);
+  if (r.status !== 0) throw fail('git ls-files failed');
+  const removed = [];
+  const checked = new Set();
+  for (const path of r.stdout.split('\0').filter(Boolean)) {
+    const parts = path.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const sub = parts.slice(0, i).join('/');
+      if (checked.has(sub)) continue;
+      checked.add(sub);
+      let st;
+      try {
+        st = lstatSync(join(repo, sub));
+      } catch {
+        break;
+      }
+      const wantsDir = i < parts.length;
+      if (wantsDir ? !st.isDirectory() : st.isDirectory()) {
+        rmSync(join(repo, sub), { recursive: true, force: true });
+        removed.push(sub);
+        break;
+      }
+    }
+  }
+  return removed;
+}
+
+/**
+ * Remove every untracked file, ignored or not, except the declared cache and output state, and say what went. An
+ * untracked .cargo/config or vitest.config.ts could change what a tracked build or test does, and an untracked directory
+ * in the way of a tracked file would block or be replaced by the checkout, so none of them may survive.
+ */
+export function cleanUntracked(f, repo) {
+  const blockers = removeBlockers(repo);
+  const excludes = cleanExcludes(f.preserve).flatMap((e) => ['-e', e]);
+  const dry = gitRaw(repo, ['clean', '-ffdxn', ...excludes]);
+  if (dry.status !== 0) throw fail('git clean failed');
+  const removed = [...blockers, ...dry.stdout.split('\n').map((l) => l.replace(/^Would remove /, '').replace(/\/$/, '')).filter(Boolean)].sort();
+  const real = gitRaw(repo, ['clean', '-ffdxq', ...excludes]);
+  if (real.status !== 0) throw fail('git clean failed');
+  return { removed, preserved: [...f.preserve] };
+}
+
 /**
  * The checkout must be the exact fixture: HEAD is A (seedA) or B (coldB, warmB), the tree id and the lock blob are the
  * recorded ones for both commits, B has A as its only parent, the diff is exactly the declared files, and the tracked
@@ -120,6 +213,11 @@ export function verifyGit(f, repo, arm, run = git) {
   if (lockHead !== f.lock.blob) throw fail('lock blob of the checkout differs');
   const dirty = run(repo, ['status', '--porcelain', '--untracked-files=no']);
   if (dirty !== '') throw fail('tracked tree is not clean');
+  const flagged = gitRaw(repo, ['ls-files', '-v', '-z']).stdout.split('\0').filter((l) => l && !l.startsWith('H '));
+  if (flagged.length > 0) throw fail(`tracked paths carry skip-worktree or assume-unchanged flags: ${flagged.slice(0, 3).map((l) => l.slice(2)).join(', ')}`);
+  if (gitRaw(repo, ['diff', '--quiet', 'HEAD', '--']).status !== 0) throw fail('the working tree differs from the pinned commit');
+  const stray = untrackedOutsideAllowList(repo, f.preserve ?? []);
+  if (stray.length > 0) throw fail(`untracked files outside the declared cache and output state: ${stray.slice(0, 5).join(', ')}`);
   return { commit: head, tree, lockBlob: lockHead, changedFiles: changed.sort() };
 }
 
@@ -451,28 +549,52 @@ export function dirStats(dir) {
   return { present: files > 0, files, bytes };
 }
 
-/** Build state in the checkout before the arm runs. coldB must find none; warmB records what it was given (possibly nothing). */
-export function priorState(f, src, { targetDir } = {}) {
+/**
+ * Rows in the Nx task-cache index (cache_outputs) of every database under the effective workspace-data directory, or null
+ * when they cannot be read. Needs a Node with the built-in sqlite module; unknown is never reported as empty.
+ */
+export function nxDbRows(dir, env = process.env) {
+  let names;
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith('.db'));
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const n of names) {
+    const script = "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.argv[1],{readOnly:true});let n=0;try{n=d.prepare('select count(*) c from cache_outputs').get().c}catch(e){if(!/no such table/.test(String(e.message)))process.exit(3)};process.stdout.write(String(n))";
+    const r = spawnSync(process.execPath, ['--experimental-sqlite', '--no-warnings', '-e', script, join(dir, n)], { encoding: 'utf8', env });
+    if (r.status !== 0 || !/^[0-9]+$/.test(r.stdout)) return null;
+    total += Number(r.stdout);
+  }
+  return total;
+}
+
+/**
+ * Build and task state before the arm runs, read from the locations the tools will actually use: Cargo's effective target
+ * directory, or the effective Nx cache and index directories (NX_CACHE_DIRECTORY, nx.json, NX_WORKSPACE_DATA_DIRECTORY) and
+ * the declared outputs. coldB must find none; warmB and automaticB record what they were given (possibly nothing).
+ */
+export function priorState(f, src, { targetDir, nxCache, nxData, env = process.env } = {}) {
   if (f.kind === 'rust') {
     const target = dirStats(targetDir ?? join(src, 'target'));
     return { kind: 'rust', target, present: target.present };
   }
-  const cacheDir = join(src, '.nx', 'cache');
   let nxEntries = 0;
   try {
-    nxEntries = readdirSync(cacheDir).filter((n) => /^[0-9]+$/.test(n)).length;
+    nxEntries = readdirSync(nxCache ?? join(src, '.nx', 'cache')).filter((n) => /^[0-9]+$/.test(n)).length;
   } catch {
     /* no cache */
   }
+  const dbRows = nxDbRows(nxData ?? join(src, '.nx', 'workspace-data'), env);
   const outputs = {};
   for (const name of declaredScope(f)) {
     const dir = name.includes('/') ? name.split('/')[1] : name;
-    const rel = existsSync(join(src, 'packages', dir)) ? join('packages', dir) : null;
-    if (rel === null) continue;
-    outputs[name] = { build: existsSync(join(rel === null ? src : src, rel, 'build')), distTs: existsSync(join(src, rel, 'dist-ts')) };
+    if (!existsSync(join(src, 'packages', dir))) continue;
+    outputs[name] = { build: existsSync(join(src, 'packages', dir, 'build')), distTs: existsSync(join(src, 'packages', dir, 'dist-ts')) };
   }
   const anyOutputs = Object.values(outputs).some((o) => o.build || o.distTs);
-  return { kind: 'ts', nxCacheEntries: nxEntries, outputs, present: nxEntries > 0 || anyOutputs };
+  return { kind: 'ts', nxCacheEntries: nxEntries, nxDbRows: dbRows, outputs, present: nxEntries > 0 || (dbRows ?? 0) > 0 || anyOutputs };
 }
 
 export function assertColdState(arm, state) {
@@ -480,9 +602,32 @@ export function assertColdState(arm, state) {
 }
 
 
-/** The checkout of an automaticB phase must not sit under ~/.cache: that would make the whole directory a hidden state transfer. */
-export function assertAutomaticPath(arm, src) {
-  if (arm === 'automaticB' && resolve(src).split('/').includes('.cache')) throw fail('an automaticB checkout must not live under a .cache directory');
+/** Canonical form of a path that may not exist yet: the real path of its deepest existing ancestor plus the rest. */
+export function canonicalPath(path) {
+  const rest = [];
+  let cur = resolve(path);
+  for (;;) {
+    try {
+      return join(realpathSync(cur), ...rest.reverse());
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return resolve(path);
+      rest.push(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
+ * An automaticB checkout and bench directory must not live under a .cache directory, which would make the whole
+ * directory a hidden state transfer. The canonical path is checked, so a symlink into a .cache is refused, and it is
+ * checked before setup changes anything.
+ */
+export function assertAutomaticPath(arm, ...paths) {
+  if (arm !== 'automaticB') return;
+  for (const p of paths) {
+    if (resolve(p).split('/').includes('.cache') || canonicalPath(p).split('/').includes('.cache')) throw fail('an automaticB checkout must not live under a .cache directory, directly or through a symlink');
+  }
 }
 
 function under(path, base) {
@@ -505,6 +650,22 @@ export function describeLocation(role, path, { src, bench, home }) {
  * homes, or pnpm's store and Nx's cache and database directories. Environment variables and config files override the
  * defaults, so nothing here is assumed from the fixture.
  */
+/** Nx 20's own rules, for when its module cannot be loaded: NX_CACHE_DIRECTORY, nx.json cacheDirectory, then .nx/cache; and NX_WORKSPACE_DATA_DIRECTORY, NX_PROJECT_GRAPH_CACHE_DIRECTORY, then .nx/workspace-data. */
+export function nxDirsFromEnv(src, env = process.env) {
+  let fromJson;
+  try {
+    const nxJson = JSON.parse(readFileSync(join(src, 'nx.json'), 'utf8'));
+    fromJson = nxJson.cacheDirectory ?? nxJson.tasksRunnerOptions?.default?.options?.cacheDirectory;
+  } catch {
+    /* no nx.json */
+  }
+  const abs = (p) => resolve(src, p);
+  return {
+    cache: abs(env.NX_CACHE_DIRECTORY ?? fromJson ?? join('.nx', 'cache')),
+    data: abs(env.NX_WORKSPACE_DATA_DIRECTORY ?? env.NX_PROJECT_GRAPH_CACHE_DIRECTORY ?? join('.nx', 'workspace-data')),
+  };
+}
+
 export function effectiveLocations(f, { src, bench, env = process.env }) {
   const home = env.HOME ?? '';
   const ctx = { src, bench, home };
@@ -534,8 +695,8 @@ export function effectiveLocations(f, { src, bench, env = process.env }) {
   const run = (cmd, args) => spawnSync(cmd, args, { cwd: src, env, encoding: 'utf8' });
   const store = run('pnpm', ['store', 'path']);
   const nx = run('node', ['-e', "const d=require('nx/src/utils/cache-directory');process.stdout.write(JSON.stringify({cache:d.cacheDir,data:d.workspaceDataDirectory}))"]);
-  let nxDirs = { cache: join(src, '.nx', 'cache'), data: join(src, '.nx', 'workspace-data') };
-  let nxSource = 'default';
+  let nxDirs = nxDirsFromEnv(src, env);
+  let nxSource = 'env-or-default';
   if (nx.status === 0) {
     try {
       nxDirs = JSON.parse(nx.stdout);
@@ -551,10 +712,11 @@ export function effectiveLocations(f, { src, bench, env = process.env }) {
   });
   return {
     paths: { nxCache: nxDirs.cache, nxData: nxDirs.data, pnpmStore: storeDir },
+    nxDbRows: nxDbRows(nxDirs.data, env),
     locations: [
       describeLocation('pnpm-store', storeDir, ctx),
       { ...describeLocation('nx-cache', nxDirs.cache, ctx), source: nxSource },
-      { ...describeLocation('nx-database', nxDirs.data, ctx), source: nxSource },
+      { ...describeLocation('nx-database', nxDirs.data, ctx), source: nxSource, rows: nxDbRows(nxDirs.data, env) },
       ...outputs,
     ],
   };
@@ -573,10 +735,11 @@ export function environmentIdentity({ src, bench, env = process.env, uid = proce
   return { ...identity, id: short(Object.values(identity).join('|')) };
 }
 
-/** True when two phases ran under distinct identities in every facet. */
+/** Facets two phases share. A missing identity on either side counts as everything shared: distinctness cannot be shown. */
 export function distinctEnvironments(a, b) {
   const facets = ['user', 'home', 'bench', 'checkout', 'machine'];
-  return facets.filter((k) => a?.[k] === undefined || a[k] === b?.[k]);
+  if (!a || !b) return ['missing-environment'];
+  return facets.filter((k) => a[k] === undefined || b[k] === undefined || a[k] === b[k]);
 }
 
 export function toolVersions(f, cwd, env = process.env) {
@@ -727,6 +890,7 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     selection,
     commandsDigest: commands?.digest ?? null,
     armClass: ARM_CLASS[arm],
+    checkout: readJson(join(out, 'checkout-clean.json')),
     environment: readJson(join(out, 'environment.json')),
     priorState: readJson(join(out, 'state.json')),
     locations: { afterSetup: readJson(join(out, 'locations-after-setup.json')), afterRun: readJson(join(out, 'locations-after-run.json')) },
@@ -744,7 +908,7 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
       const t = parseCargoMessages(readIf(join(out, 'build-tests.stdout')), { root: meta.root, manifestToName: new Map(Object.entries(meta.manifestToName ?? {})) });
       phase.buildTests = { artifacts: t.all, workspace: t.workspace, dependencies: t.dependencies, byPackage: t.byPackage };
     }
-    const effective = readJson(join(out, 'effective.json'));
+    const effective = readJson(join(out, LOCAL_PATHS_FILE));
     const junit = src ? join(effective?.targetDir ?? join(src, 'target'), 'nextest', 'incremental', 'junit.xml') : null;
     const j = junit && existsSync(junit) && steps.some((s) => s.name === 'nextest') ? parseJunit(readFileSync(junit, 'utf8')) : null;
     phase.tests = { nextest: j, doctest: steps.some((s) => s.name === 'doctest') ? parseDoctests(readIf(join(out, 'doctest.stdout'))) : null };
@@ -789,14 +953,21 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     });
     checks.testsNonEmpty = Object.values(byProject).some((p) => p.executed > 0);
     checks.noTestFailures = Object.values(byProject).every((p) => p.failed === 0);
-    checks.nxCloudDisabled = Object.values(nx).every((n) => n.cloudDisabled);
+    const nxEnv = readJson(join(out, 'nx-env.json')) ?? {};
+    const remoteTasks = Object.values(nx).flatMap((n) => n.tasks).filter((t) => /remote/i.test(t.source ?? '')).length;
+    phase.nxCloud = { envDisabled: nxEnv.NX_NO_CLOUD === 'true', daemonDisabled: nxEnv.NX_DAEMON === 'false', bannerSeen: Object.values(nx).some((n) => n.cloudDisabled), remoteCacheTasks: remoteTasks };
+    checks.nxCloudDisabled = phase.nxCloud.envDisabled && phase.nxCloud.daemonDisabled && remoteTasks === 0;
   }
   checks.allStepsPassed = steps.length > 0 && failedStep === undefined;
   if (probe) {
     checks.probePassed = probe.pass === true;
     checks.probeExpectsOwnSide = probe.side === probeSide(arm);
   }
-  if (arm === 'coldB') checks.coldStartedEmpty = phase.priorState ? phase.priorState.present === false : false;
+  if (arm === 'coldB') {
+    checks.coldStartedEmpty = phase.priorState ? phase.priorState.present === false : false;
+    const reused = f.kind === 'rust' ? (phase.build?.workspace.fresh ?? 0) + (phase.build?.dependencies.fresh ?? 0) : Object.values(phase.nx ?? {}).reduce((n, x) => n + x.restored, 0);
+    checks.coldRestoredNothing = reused === 0;
+  }
   phase.warmStatePresent = arm === 'warmB' ? Boolean(phase.priorState?.present) : null;
   phase.platformStatePresent = arm === 'automaticB' ? Boolean(phase.priorState?.present) : null;
   phase.checks = checks;
@@ -812,6 +983,7 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
 export function compareB(cold, other) {
   const problems = [];
   if (cold.arm !== 'coldB' || !['warmB', 'automaticB'].includes(other.arm)) problems.push('arms are not coldB and warmB or automaticB');
+  for (const p of [cold, other]) if (p.status !== 'ok') problems.push(`${p.arm} did not pass (status ${p.status})`);
   if (cold.commandsDigest !== other.commandsDigest) problems.push('command digests differ');
   if (JSON.stringify(cold.selection) !== JSON.stringify(other.selection)) problems.push('selections differ');
   if (JSON.stringify(cold.settings) !== JSON.stringify(other.settings)) problems.push('settings differ');
@@ -822,11 +994,12 @@ export function compareB(cold, other) {
   return problems;
 }
 
-/** All three B-side arms of one slot: identical commands everywhere, and each of warmB and automaticB pairs only with the cold control. */
+/** All B-side arms of one slot: every phase ok, identical commands everywhere, and warmB and automaticB each paired only with the cold control. At least one of them must be present. */
 export function compareAllB(phases) {
   const byArm = Object.fromEntries(phases.map((p) => [p.arm, p]));
   const problems = [];
   if (!byArm.coldB) return ['coldB is missing'];
+  if (!byArm.warmB && !byArm.automaticB) return ['neither warmB nor automaticB is present'];
   for (const arm of ['warmB', 'automaticB']) if (byArm[arm]) problems.push(...compareB(byArm.coldB, byArm[arm]).map((m) => `${arm}: ${m}`));
   if (byArm.warmB && byArm.automaticB && byArm.warmB.armClass === byArm.automaticB.armClass) problems.push('warmB and automaticB carry the same arm class');
   return problems;
@@ -913,6 +1086,7 @@ const COMMANDS = {
   },
   'select'(args) {
     const ctx = context(args);
+    verifyGit(ctx.f, ctx.src, ctx.arm);
     const sel = doSelect(ctx);
     console.log(`${ctx.arm} selection (${sel.mode}): ${(sel.packages ?? sel.projects).join(' ')}`);
   },
@@ -938,21 +1112,21 @@ const COMMANDS = {
     const ctx = context(args);
     const { f, arm, src, out, harness } = ctx;
     if (f.kind === 'ts') assertPlainPath(src);
-    assertAutomaticPath(arm, src);
+    const bench = resolve(args.bench ?? dirname(harness));
+    assertAutomaticPath(arm, src, bench);
     mkdirSync(out, { recursive: true });
     for (const n of ['steps.jsonl', 'probe.json', 'phase.json', 'build-artifacts.json']) rmSync(join(out, n), { force: true });
     rmSync(join(out, 'vitest'), { recursive: true, force: true });
     for (const n of readdirSync(out)) if (n.endsWith('.stdout')) rmSync(join(out, n));
-    const bench = resolve(args.bench ?? dirname(harness));
     const effective = effectiveLocations(f, { src, bench });
-    writeJson(join(out, 'effective.json'), effective.paths);
+    writeJson(join(out, LOCAL_PATHS_FILE), effective.paths);
     writeJson(join(out, 'locations-after-setup.json'), effective.locations);
     writeJson(join(out, 'environment.json'), environmentIdentity({ src, bench }));
     if (f.kind === 'rust') rmSync(join(effective.paths.targetDir, 'nextest', 'incremental', 'junit.xml'), { force: true });
     writeJson(join(out, 'head.json'), verifyGit(f, src, arm));
     writeJson(join(out, 'tools.json'), toolVersions(f, src));
     writeJson(join(out, 'host.json'), hostInfo(src));
-    const state = priorState(f, src, { targetDir: effective.paths.targetDir });
+    const state = priorState(f, src, { targetDir: effective.paths.targetDir, nxCache: effective.paths.nxCache, nxData: effective.paths.nxData });
     writeJson(join(out, 'state.json'), state);
     if (arm === 'coldB' && state.present) {
       writeFileSync(join(out, 'steps.jsonl'), '');
@@ -966,6 +1140,7 @@ const COMMANDS = {
     const steps = commandManifest(f, arm, selection);
     writeJson(join(out, 'commands.json'), { digest: manifestDigest(steps), steps: steps.map(({ name, argv }) => ({ name, argv })) });
     const env = { ...process.env, INC_OUT: out };
+    if (f.kind === 'ts') writeJson(join(out, 'nx-env.json'), { NX_NO_CLOUD: env.NX_NO_CLOUD ?? null, NX_DAEMON: env.NX_DAEMON ?? null });
     if (f.kind === 'ts') mkdirSync(join(out, 'vitest'), { recursive: true });
     await runSteps(steps, { cwd: src, env, out, harness });
     if (f.kind === 'rust') {
@@ -1006,15 +1181,19 @@ const COMMANDS = {
     console.log(summary(phase));
   },
   'compare'(args) {
-    const otherPath = args.warm ?? args.automatic ?? args.other;
     need(args, 'cold');
-    if (!otherPath) throw fail('--warm or --automatic is required');
+    const others = [args.warm, args.automatic, args.other].filter((x) => x !== undefined);
+    if (others.length !== 1) throw fail('give exactly one of --warm, --automatic or --other: warmB and automaticB are never compared together');
     const read = (p) => JSON.parse(readFileSync(p, 'utf8'));
     const cold = read(args.cold);
-    const other = read(otherPath);
+    const other = read(others[0]);
+    if (args.warm && other.arm !== 'warmB') throw fail('--warm must be a warmB phase');
+    if (args.automatic && other.arm !== 'automaticB') throw fail('--automatic must be an automaticB phase');
     const problems = compareB(cold, other);
     if (args.seed) {
       const seed = read(args.seed);
+      if (seed.arm !== 'seedA') problems.push('--seed must be a seedA phase');
+      if (seed.status !== 'ok') problems.push(`seedA did not pass (status ${seed.status})`);
       for (const [name, x, y] of [['seedA and coldB', seed, cold], ['seedA and the other B', seed, other], ['coldB and the other B', cold, other]]) {
         const shared = distinctEnvironments(x.environment, y.environment);
         if (shared.length) problems.push(`${name} share environment facets: ${shared.join(', ')}`);
@@ -1022,6 +1201,21 @@ const COMMANDS = {
     }
     if (problems.length) throw fail(problems.join('; '));
     console.log(`coldB and ${other.arm} (${other.armClass}) ran identical commands`);
+  },
+  'checkout-clean'(args) {
+    need(args, 'fixture', 'repo', 'out');
+    const f = loadFixture(args.fixture);
+    const r = cleanUntracked(f, args.repo);
+    writeJson(join(resolve(args.out), 'checkout-clean.json'), { removedUntracked: r.removed, preserved: r.preserved });
+    console.log(`checkout clean: removed ${r.removed.length} untracked path(s), preserved ${r.preserved.join(', ')}`);
+  },
+  'assert-path'(args) {
+    need(args, 'arm');
+    assertArm(args.arm);
+    assertAutomaticPath(args.arm, ...(args._ ?? []));
+  },
+  'artifact-list'() {
+    console.log(UPLOAD_FILES.join('\n'));
   },
 };
 

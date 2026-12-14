@@ -64,6 +64,7 @@ export function validateFixture(f) {
   const expected = f.expectedAffected;
   if (!Array.isArray(expected) || expected.length === 0 || expected.some((n) => !scope.includes(n))) bad('expectedAffected must be a non-empty subset of the scope');
   if (expected.length >= scope.length) bad('expectedAffected must be a strict subset of the scope');
+  if (f.testlessPackages !== undefined && (!Array.isArray(f.testlessPackages) || f.testlessPackages.some((n) => !scope.includes(n)))) bad('testlessPackages must be a subset of the scope');
   if (!f.tools || typeof f.tools !== 'object') bad('tools');
   return f;
 }
@@ -553,11 +554,8 @@ export function evaluateTsProbe(f, side, observed) {
   return { side, expectedWarning: expected, noQueryFnWarned: noQueryFn, withQueryFnWarned: withQueryFn, pass: noQueryFn === expected && withQueryFn === false };
 }
 
-export function probeSide(arm, override) {
-  if (override !== undefined) {
-    if (override !== 'A' && override !== 'B') throw fail('expect must be A or B');
-    return override;
-  }
+/** The expectation is fixed by the arm: seedA expects A, coldB and warmB always expect B. There is no override. */
+export function probeSide(arm) {
   return arm === 'seedA' ? 'A' : 'B';
 }
 
@@ -641,6 +639,13 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     phase.tests = { nextest: j, doctest: steps.some((s) => s.name === 'doctest') ? parseDoctests(readIf(join(out, 'doctest.stdout'))) : null };
     checks.testsNonEmpty = j !== null && j.executed > 0;
     checks.doctestsRan = phase.tests.doctest !== null && phase.tests.doctest.passed > 0 && phase.tests.doctest.failed === 0;
+    const wantedPackages = isB(arm) ? names : (selection?.packages ?? []);
+    const testless = f.testlessPackages ?? [];
+    const perPackage = {};
+    for (const id of j?.ids ?? []) perPackage[packageOfBinary(id)] = (perPackage[packageOfBinary(id)] ?? 0) + 1;
+    if (j) j.byPackage = perPackage;
+    checks.everySelectedPackageExecutedTests = j !== null && wantedPackages.length > 0 && wantedPackages.filter((n) => !testless.includes(n)).every((n) => (perPackage[n] ?? 0) > 0);
+    checks.testlessPackagesStayTestless = j !== null && testless.every((n) => (perPackage[n] ?? 0) === 0);
     if (isB(arm)) checks.onlySelectedPackagesTested = j !== null && j.ids.every((id) => names.includes(packageOfBinary(id)));
     checks.noTestFailures = j !== null && j.failed === 0;
   } else {
@@ -667,13 +672,19 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     const wanted = isB(arm) ? names : declaredScope(f);
     checks.testTasksCoverSelection = wanted.every((n) => testProjects.includes(n));
     if (isB(arm)) checks.noTestTasksOutsideSelection = testProjects.every((n) => names.includes(n));
-    checks.restoredTestsNotCounted = testTasks.every((t) => t.status === 'restored' || (byProject[t.project]?.executed ?? 0) > 0);
+    checks.everySelectedTestExecuted = wanted.length > 0 && wanted.every((n) => {
+      const task = testTasks.find((t) => t.project === n);
+      return task !== undefined && task.status === 'executed' && (byProject[n]?.executed ?? 0) > 0;
+    });
     checks.testsNonEmpty = Object.values(byProject).some((p) => p.executed > 0);
     checks.noTestFailures = Object.values(byProject).every((p) => p.failed === 0);
     checks.nxCloudDisabled = Object.values(nx).every((n) => n.cloudDisabled);
   }
   checks.allStepsPassed = steps.length > 0 && failedStep === undefined;
-  if (probe) checks.probePassed = probe.pass === true;
+  if (probe) {
+    checks.probePassed = probe.pass === true;
+    checks.probeExpectsOwnSide = probe.side === probeSide(arm);
+  }
   if (arm === 'coldB') checks.coldStartedEmpty = phase.priorState ? phase.priorState.present === false : false;
   phase.warmStatePresent = arm === 'warmB' ? Boolean(phase.priorState?.present) : null;
   phase.checks = checks;
@@ -682,7 +693,7 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
   return phase;
 }
 
-/** Cold and warm B must have run identical commands, selection, settings and tools. */
+/** Cold and warm B must have run identical commands, selection, settings, tools and executed tests. */
 export function compareB(cold, warm) {
   const problems = [];
   if (cold.arm !== 'coldB' || warm.arm !== 'warmB') problems.push('arms are not coldB and warmB');
@@ -691,6 +702,8 @@ export function compareB(cold, warm) {
   if (JSON.stringify(cold.settings) !== JSON.stringify(warm.settings)) problems.push('settings differ');
   if (JSON.stringify(cold.tools) !== JSON.stringify(warm.tools)) problems.push('tool versions differ');
   if (cold.head?.commit !== warm.head?.commit || cold.head?.tree !== warm.head?.tree) problems.push('checkouts differ');
+  const manifest = (p) => JSON.stringify(p.tests?.nextest ? { nextest: p.tests.nextest.idsDigest, executed: p.tests.nextest.executed, doctest: p.tests.doctest } : Object.fromEntries(Object.entries(p.tests?.byProject ?? {}).map(([k, v]) => [k, [v.executed, v.idsDigest]])));
+  if (manifest(cold) !== manifest(warm)) problems.push('executed test ids differ');
   return problems;
 }
 
@@ -841,7 +854,8 @@ const COMMANDS = {
   'verify'(args) {
     const ctx = context(args);
     const { f, arm, src, out, harness } = ctx;
-    const side = probeSide(arm, args.expect);
+    if (args.expect !== undefined) throw fail('--expect is not supported: the probe expectation is fixed by the arm');
+    const side = probeSide(arm);
     mkdirSync(out, { recursive: true });
     let probe;
     if (f.kind === 'rust') {

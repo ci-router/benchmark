@@ -64,3 +64,19 @@ inc_run() {
   src="$dir/$(node "$root/bench/incremental.mjs" fixture-field --fixture "$workload/fixture.json" --field checkout)"
   exec node "$root/bench/incremental.mjs" "$command" --fixture "$workload/fixture.json" --arm "$arm" --src "$src" --out "$(inc_out "$arm")" --harness "$dir/incremental-harness" "$@"
 }
+
+# Write a sourceable environment file without ever letting a value be parsed as shell: every value goes through printf %q.
+# Usage: inc_write_env <file> <path-prefix-dir|-> NAME=VALUE...
+# A path prefix is put in front of the PATH of whoever sources the file.
+inc_write_env() {
+  file=$1
+  prefix=$2
+  shift 2
+  : >"$file"
+  if [ "$prefix" != "-" ]; then
+    printf 'export PATH=%q:"$PATH"\n' "$prefix" >>"$file"
+  fi
+  for assignment in "$@"; do
+    printf 'export %s=%q\n' "${assignment%%=*}" "${assignment#*=}" >>"$file"
+  done
+}

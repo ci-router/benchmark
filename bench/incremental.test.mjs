@@ -314,7 +314,8 @@ test('probe evaluation: A output is never accepted as B, for both workloads', ()
   assert.equal(inc.evaluateTsProbe(tsFixture, 'A', { noQueryFn: true, withQueryFn: false }).pass, false);
   assert.equal(inc.probeSide('seedA'), 'A');
   assert.equal(inc.probeSide('warmB'), 'B');
-  assert.throws(() => inc.probeSide('coldB', 'C'), /A or B/);
+  assert.equal(inc.probeSide('coldB', 'A'), 'B');
+  assert.equal(inc.probeSide('warmB', 'A'), 'B');
 });
 
 // A fake rustc: the "library" file holds what escape() returns, and the fake probe binary prints it.
@@ -349,7 +350,7 @@ test('stale-A artifact: the B probe fails on A output and passes on B output, th
   const env = { PATH: `${bin}:${process.env.PATH}` };
   const run = (out, artifacts, extra = []) => node(['verify', '--fixture', fixture, '--arm', 'coldB', '--src', dir, '--out', out, '--harness', harness, '--artifacts', artifacts, ...extra], env);
 
-  const bad = run(join(dir, 'out-stale'), stale, ['--expect', 'B']);
+  const bad = run(join(dir, 'out-stale'), stale);
   assert.equal(bad.status, 1, bad.stdout + bad.stderr);
   const probe = JSON.parse(readFileSync(join(dir, 'out-stale', 'probe.json'), 'utf8'));
   assert.equal(probe.ran, true);
@@ -364,6 +365,35 @@ test('stale-A artifact: the B probe fails on A output and passes on B output, th
   assert.equal(aProbe.status, 0, aProbe.stdout + aProbe.stderr);
 });
 
+test('B arms cannot be told to expect A: --expect is refused and no probe is written, so a stale A is never accepted as B', () => {
+  const { dir, bin } = fakeRust();
+  const fixture = join(dir, 'fixture.json');
+  writeFileSync(fixture, JSON.stringify(rustFixture));
+  const stale = artifactManifest(join(dir, 'a'), 'artifacts', 'x{y}');
+  for (const arm of ['coldB', 'warmB', 'seedA']) {
+    for (const value of ['A', 'B']) {
+      const out = join(dir, `o-${arm}-${value}`);
+      const r = node(['verify', '--fixture', fixture, '--arm', arm, '--src', dir, '--out', out, '--harness', dir, '--artifacts', stale, '--expect', value], { PATH: `${bin}:${process.env.PATH}` });
+      assert.equal(r.status, 1, `${arm} ${value}`);
+      assert.match(r.stderr, /--expect is not supported/);
+      assert.ok(!existsSync(join(out, 'probe.json')));
+    }
+  }
+  const staleB = node(['verify', '--fixture', fixture, '--arm', 'warmB', '--src', dir, '--out', join(dir, 'o-stale'), '--harness', dir, '--artifacts', stale], { PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(staleB.status, 1);
+  const probe = JSON.parse(readFileSync(join(dir, 'o-stale', 'probe.json'), 'utf8'));
+  assert.equal(probe.side, 'B');
+  assert.equal(probe.pass, false);
+});
+
+test('a recorded probe whose side does not match the arm fails the phase', () => {
+  const out = tsOut('', {});
+  writeFileSync(join(out, 'probe.json'), JSON.stringify({ ran: true, side: 'A', pass: true }));
+  const p = inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out });
+  assert.equal(p.checks.probeExpectsOwnSide, false);
+  assert.equal(p.status, 'failed');
+});
+
 test('stale-A artifact: a missing library artifact fails the probe instead of passing', () => {
   const { dir, bin } = fakeRust();
   const fixture = join(dir, 'fixture.json');
@@ -375,12 +405,12 @@ test('stale-A artifact: a missing library artifact fails the probe instead of pa
 
 // ---------- end to end with a fake cargo: missing cache, cold start, no A inside B
 
-function fakeCargo(dir, { includeForeignTest = false, fresh = false } = {}) {
+function fakeCargo(dir, { includeForeignTest = false, fresh = false, testPackages = ['globset', 'grep'] } = {}) {
   const bin = join(dir, 'bin');
   mkdirSync(bin, { recursive: true });
   const art = (id, fresh) => JSON.stringify({ reason: 'compiler-artifact', package_id: id, manifest_path: '/x', target: { name: 'n', kind: ['lib'] }, fresh, filenames: ['/x/target/debug/libglobset.rlib'] });
   const lines = [art('path+file:///w/crates/globset#0.4.15', false), art('registry+x#memchr@2.7.4', fresh)].join('\\n');
-  const tests = ['globset', 'grep', ...(includeForeignTest ? ['grep-matcher'] : [])];
+  const tests = [...testPackages, ...(includeForeignTest ? ['grep-matcher'] : [])];
   const junit = `<testsuite>${tests.map((t) => `<testcase name="t" classname="${t}"/>`).join('')}</testsuite>`;
   writeFileSync(
     join(bin, 'cargo'),
@@ -410,9 +440,9 @@ function phaseSetup(arm, opts = {}) {
   const sel = arm === 'seedA' ? { mode: 'workspace', packages: f.scope.packages } : { mode: 'affected', packages: ['globset', 'grep'] };
   writeFileSync(join(out, 'selection.json'), JSON.stringify(sel));
   const fixture = join(g.dir, 'fixture.json');
-  const fx = { ...f, expectedAffected: ['globset', 'grep'] };
+  const fx = { ...f, expectedAffected: ['globset', 'grep'], testlessPackages: opts.testless ?? [] };
   writeFileSync(fixture, JSON.stringify(fx));
-  const bin = fakeCargo(g.dir, opts);
+  const bin = fakeCargo(g.dir, { ...opts, testPackages: opts.testPackages ?? sel.packages });
   const log = join(g.dir, 'cargo.log');
   writeFileSync(log, '');
   const run = () => node(['build-test', '--fixture', fixture, '--arm', arm, '--src', g.repo, '--out', out, '--harness', opts.harness ?? g.dir], { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, HOME: g.dir, GIT_CONFIG_GLOBAL: g.env.GIT_CONFIG_GLOBAL });
@@ -482,6 +512,31 @@ test('no re-run of A inside B: a test of an unselected package running in B fail
   assert.equal(s.phase().status, 'failed');
 });
 
+test('every selected Rust package must have executed tests, except the packages the fixture declares test-less', () => {
+  const missing = phaseSetup('warmB', { testPackages: ['globset'] });
+  assert.equal(missing.run().status, 1);
+  assert.equal(missing.phase().checks.everySelectedPackageExecutedTests, false);
+  assert.equal(missing.phase().status, 'failed');
+
+  const declared = phaseSetup('warmB', { testPackages: ['globset'], testless: ['grep'] });
+  const ok = declared.run();
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.equal(declared.phase().checks.everySelectedPackageExecutedTests, true);
+
+  const drift = phaseSetup('warmB', { testless: ['grep'] });
+  assert.equal(drift.run().status, 1);
+  assert.equal(drift.phase().checks.testlessPackagesStayTestless, false);
+});
+
+test('compareB fails when cold and warm executed different tests', () => {
+  const mk = (arm, digest) => ({ arm, commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: digest, executed: 3 }, doctest: { passed: 1 } } });
+  assert.deepEqual(inc.compareB(mk('coldB', 'x'), mk('warmB', 'x')), []);
+  assert.deepEqual(inc.compareB(mk('coldB', 'x'), mk('warmB', 'y')), ['executed test ids differ']);
+  const ts = (arm, d) => ({ ...mk(arm, 'x'), tests: { byProject: { p: { executed: 2, idsDigest: d } } } });
+  assert.deepEqual(inc.compareB(ts('coldB', 'a'), ts('warmB', 'a')), []);
+  assert.deepEqual(inc.compareB(ts('coldB', 'a'), ts('warmB', 'b')), ['executed test ids differ']);
+});
+
 test('seedA runs the whole declared scope with the exclusion and the same step list as B', () => {
   const s = phaseSetup('seedA');
   const r = s.run();
@@ -516,20 +571,31 @@ function tsOut(tasksLog, vitest) {
   return out;
 }
 
-test('TS recorder: executed test tasks must have run tests; a restored task replays a log and is not counted as a test run', () => {
+test('TS recorder: every selected project must have executed tests; a restored test task replays a log and is a failure', () => {
   const task = (p, restored) => `> nx run ${p}:"test:lib"${restored ? '  [local cache]' : ''}`;
   const [react, persist] = tsFixture.expectedAffected;
-  const good = tsOut([task(react, false), task(persist, true)].join('\n'), { [react]: 424 });
-  const p = inc.buildPhaseArtifact(tsFixture, 'warmB', good, { src: good });
-  assert.equal(p.nx.test.executed, 1);
-  assert.equal(p.nx.test.restored, 1);
-  assert.equal(p.checks.restoredTestsNotCounted, true);
-  assert.equal(p.checks.testTasksCoverSelection, true);
-  assert.equal(p.warmStatePresent, true);
-  assert.equal(p.status, 'incomplete');
+  const good = tsOut([task(react, false), task(persist, false)].join('\n'), { [react]: 424, [persist]: 10 });
+  const ok = inc.buildPhaseArtifact(tsFixture, 'warmB', good, { src: good });
+  assert.equal(ok.checks.everySelectedTestExecuted, true);
+  assert.equal(ok.checks.testTasksCoverSelection, true);
+  assert.equal(ok.warmStatePresent, true);
+  assert.equal(ok.status, 'incomplete');
+
+  const restored = tsOut([task(react, false), task(persist, true)].join('\n'), { [react]: 424 });
+  const r = inc.buildPhaseArtifact(tsFixture, 'warmB', restored, { src: restored });
+  assert.equal(r.nx.test.executed, 1);
+  assert.equal(r.nx.test.restored, 1);
+  assert.equal(r.checks.everySelectedTestExecuted, false);
+  assert.equal(r.status, 'failed');
+
+  const replayedWithStaleResult = tsOut([task(react, false), task(persist, true)].join('\n'), { [react]: 424, [persist]: 10 });
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', replayedWithStaleResult, { src: replayedWithStaleResult }).checks.everySelectedTestExecuted, false);
 
   const silent = tsOut([task(react, false), task(persist, false)].join('\n'), { [react]: 424 });
-  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', silent, { src: silent }).checks.restoredTestsNotCounted, false);
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', silent, { src: silent }).checks.everySelectedTestExecuted, false);
+
+  const empty = tsOut([task(react, false), task(persist, false)].join('\n'), { [react]: 424, [persist]: 0 });
+  assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', empty, { src: empty }).checks.everySelectedTestExecuted, false);
 });
 
 test('TS recorder: a test task outside the selection, or a missing selected task, fails the phase', () => {
@@ -577,4 +643,29 @@ test('the phase artifact carries no host name, no environment and no raw log tex
   const text = JSON.stringify(inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out }));
   assert.ok(!text.includes('SECRET-TOKEN-IN-LOG'));
   assert.ok(!text.includes(process.env.HOME ?? '\u0000'));
+});
+
+test('generated environment files never execute a hostile bench directory name', () => {
+  const base = tmp('inc-hostile-');
+  const hostile = join(base, "a b'c\"d$(touch PWNED1)`touch PWNED2`;touch PWNED3 #");
+  mkdirSync(hostile);
+  const file = join(hostile, 'env.sh');
+  const script = [
+    `. "${root}/bench/incremental-lib.sh"`,
+    `inc_write_env "$1" "$2/bin" RUSTUP_HOME="$2/rustup" CARGO_HOME="$2/cargo" NPM_STORE="$2/pnpm-store"`,
+  ].join('\n');
+  const w = spawnSync('bash', ['-c', script, 'x', file, hostile], { encoding: 'utf8', cwd: base });
+  assert.equal(w.status, 0, w.stderr);
+  const probe = spawnSync('bash', ['-c', '. "$1"; printf "%s\\n%s\\n%s\\n%s" "$RUSTUP_HOME" "$CARGO_HOME" "$NPM_STORE" "${PATH%%:*}"', 'x', file], { encoding: 'utf8', cwd: base, env: { PATH: '/usr/bin:/bin' } });
+  assert.equal(probe.status, 0, probe.stderr);
+  assert.deepEqual(probe.stdout.split('\n'), [`${hostile}/rustup`, `${hostile}/cargo`, `${hostile}/pnpm-store`, `${hostile}/bin`]);
+  for (const n of ['PWNED1', 'PWNED2', 'PWNED3']) assert.ok(!existsSync(join(base, n)) && !existsSync(join(hostile, n)), n);
+});
+
+test('the setup scripts write their environment files only through inc_write_env', () => {
+  for (const w of ['incremental-ripgrep-v1', 'incremental-tanstack-v1']) {
+    const text = readFileSync(join(root, 'workloads', w, 'setup.sh'), 'utf8');
+    assert.ok(text.includes('inc_write_env'), w);
+    assert.ok(!/<<-?\s*['"]?[A-Z_]*EOF/.test(text), `${w} must not generate shell with a heredoc`);
+  }
 });

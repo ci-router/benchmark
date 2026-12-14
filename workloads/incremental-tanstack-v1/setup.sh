@@ -50,19 +50,9 @@ if [ ! -x "$dir/node/bin/node" ] || [ "$("$dir/node/bin/node" --version)" != "v$
   rm -f "$dir/$tarball"
 fi
 
-cat >"$dir/node-env.sh" <<ENVEOF
-export PATH="$dir/node/bin:\$PATH"
-export COREPACK_HOME="$dir/corepack"
-export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-export CI=true
-export NX_DAEMON=false
-export NX_NO_CLOUD=true
-export NX_CLOUD_NO_TIMEOUTS=false
-export NX_TUI=false
-export NO_COLOR=1
-export PNPM_HOME="$dir/pnpm-home"
-export npm_config_store_dir="$dir/pnpm-store"
-ENVEOF
+inc_write_env "$dir/node-env.sh" "$dir/node/bin" \
+  COREPACK_HOME="$dir/corepack" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true NX_DAEMON=false NX_NO_CLOUD=true \
+  NX_TUI=false NO_COLOR=1 PNPM_HOME="$dir/pnpm-home" npm_config_store_dir="$dir/pnpm-store"
 # shellcheck disable=SC1091
 . "$dir/node-env.sh"
 corepack enable --install-directory "$dir/node/bin" pnpm

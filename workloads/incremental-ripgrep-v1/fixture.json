@@ -62,6 +62,7 @@
     "ignore",
     "ripgrep"
   ],
+  "testlessPackages": ["grep"],
   "doctest": {
     "package": "globset"
   },

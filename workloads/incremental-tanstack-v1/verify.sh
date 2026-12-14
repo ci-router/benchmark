@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Incremental-v1, tanstack: Run the always-executed probe against the built output and write the final phase artifact. Optional: --artifacts <built output of another phase> --expect <A|B>.
+# Incremental-v1, tanstack: Run the always-executed probe against the built output and write the final phase artifact. The expectation is fixed by the arm (A for seedA, B for coldB and warmB). Optional: --artifacts <built output of another phase> to probe it instead.
 # Usage: verify.sh <seedA|coldB|warmB> [options]
 set -eu
 set -o pipefail

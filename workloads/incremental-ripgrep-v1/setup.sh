@@ -65,12 +65,7 @@ if [ ! -x "$dir/cargo/bin/cargo-nextest" ] || ! "$dir/cargo/bin/cargo-nextest" n
   rm -f "$dir/$tarball"
 fi
 
-cat >"$dir/rust-env.sh" <<ENVEOF
-export RUSTUP_HOME="$dir/rustup"
-export CARGO_HOME="$dir/cargo"
-export PATH="$dir/cargo/bin:\$PATH"
-export CARGO_TERM_COLOR=never
-ENVEOF
+inc_write_env "$dir/rust-env.sh" "$dir/cargo/bin" RUSTUP_HOME="$dir/rustup" CARGO_HOME="$dir/cargo" CARGO_TERM_COLOR=never
 
 inc_install_harness "$here" "$dir"
 inc_checkout "$fixture" "$root" "$arm" "$dir/$(field checkout)"

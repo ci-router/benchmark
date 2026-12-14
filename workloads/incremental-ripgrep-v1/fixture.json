@@ -1,0 +1,95 @@
+{
+  "schema": "incremental-fixture-v1",
+  "id": "incremental-ripgrep-v1",
+  "kind": "rust",
+  "title": "ripgrep: glob escaping fix (globset::escape quotes braces)",
+  "checkout": "ripgrep",
+  "repository": "https://github.com/BurntSushi/ripgrep.git",
+  "a": {
+    "commit": "e2362d4d5185d02fa857bf381e7bd52e66fafc73",
+    "tree": "567f2f942720af85f05f3910b444c161b7d88bf1"
+  },
+  "b": {
+    "commit": "163ac157d371e97a8ceb2c88f884e50698cefe5b",
+    "tree": "c3db4a5883667ab0c88b83feaa31bf9041384486"
+  },
+  "lock": {
+    "path": "Cargo.lock",
+    "blob": "5ca69a0a595e8f8855cd5f29fc9f5dc580d03c08"
+  },
+  "changedFiles": [
+    "crates/globset/src/lib.rs"
+  ],
+  "tools": {
+    "rust": "1.98.0",
+    "rustup": "1.29.3",
+    "rustupSha256": {
+      "x64": "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55",
+      "arm64": "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282"
+    },
+    "cargoNextest": "0.9.98",
+    "cargoNextestSha256": {
+      "x64": "7d07712519615722b19ffe3b3d1097b7d4fa390995e3cac1f9d6dda1ba61b2a7",
+      "arm64": "207adaa39756808aa9a719eb3e9002a710510c320da80b7f76bc373e3fadec4a"
+    }
+  },
+  "settings": {
+    "profile": "dev",
+    "cargoJobs": 4,
+    "nextestThreads": 4
+  },
+  "scope": {
+    "label": "9 workspace packages",
+    "packages": [
+      "globset",
+      "grep",
+      "grep-cli",
+      "grep-matcher",
+      "grep-printer",
+      "grep-regex",
+      "grep-searcher",
+      "ignore",
+      "ripgrep"
+    ],
+    "excluded": [
+      "grep-pcre2"
+    ]
+  },
+  "expectedAffected": [
+    "globset",
+    "grep",
+    "grep-cli",
+    "ignore",
+    "ripgrep"
+  ],
+  "doctest": {
+    "package": "globset"
+  },
+  "probe": {
+    "call": "globset::escape",
+    "input": "x{y}",
+    "expected": {
+      "A": "x{y}",
+      "B": "x[{]y[}]"
+    }
+  },
+  "graph": {
+    "edges": [
+      "grep-cli>globset",
+      "grep-printer>grep-matcher",
+      "grep-printer>grep-regex",
+      "grep-printer>grep-searcher",
+      "grep-regex>grep-matcher",
+      "grep-searcher>grep-matcher",
+      "grep-searcher>grep-regex",
+      "grep>grep-cli",
+      "grep>grep-matcher",
+      "grep>grep-printer",
+      "grep>grep-regex",
+      "grep>grep-searcher",
+      "ignore>globset",
+      "ripgrep>grep",
+      "ripgrep>ignore"
+    ]
+  }
+}

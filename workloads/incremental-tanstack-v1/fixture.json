@@ -1,0 +1,101 @@
+{
+  "schema": "incremental-fixture-v1",
+  "id": "incremental-tanstack-v1",
+  "kind": "ts",
+  "title": "TanStack Query: dev warning when a query has no queryFn (react-query useBaseQuery)",
+  "checkout": "tanstack-query",
+  "repository": "https://github.com/TanStack/query.git",
+  "a": {
+    "commit": "889d871b800c0e14bf697396a9ce829a20faf68e",
+    "tree": "eb340fda4f26f7cb793994bb36f0242f77ceb6d6"
+  },
+  "b": {
+    "commit": "2bf7ec64a6aea952f873091a8ea62ef6bd416ccb",
+    "tree": "aebf5f2ec9f971132130efbe5164964057ed3aec"
+  },
+  "lock": {
+    "path": "pnpm-lock.yaml",
+    "blob": "fca79d6e7eb33eef60d820b130859ef6d91131b4"
+  },
+  "changedFiles": [
+    "packages/react-query/src/useBaseQuery.ts"
+  ],
+  "tools": {
+    "node": "22.12.0",
+    "nodeSha256": {
+      "x64": "e05a4d65232ae2b27b3d77da2e368522fb46b923335b8e0d5f77624c32484044",
+      "arm64": "9e7905fdee722f9650a03ae644b51c4c6effd3b98ac93c588700072ab35c9ddb"
+    },
+    "pnpm": "9.15.0",
+    "nx": "20.1.3"
+  },
+  "settings": {
+    "nxParallel": 2,
+    "nxDaemon": false,
+    "nxCloud": false
+  },
+  "scope": {
+    "label": "4 library projects",
+    "projects": [
+      "@tanstack/query-core",
+      "@tanstack/query-persist-client-core",
+      "@tanstack/react-query",
+      "@tanstack/react-query-persist-client"
+    ]
+  },
+  "expectedAffected": [
+    "@tanstack/react-query",
+    "@tanstack/react-query-persist-client"
+  ],
+  "probe": {
+    "package": "packages/react-query",
+    "warning": "No queryFn was passed",
+    "expected": {
+      "A": false,
+      "B": true
+    }
+  },
+  "graph": {
+    "edges": [
+      "@tanstack/query-persist-client-core>@tanstack/query-core",
+      "@tanstack/react-query-persist-client>@tanstack/query-persist-client-core",
+      "@tanstack/react-query-persist-client>@tanstack/react-query",
+      "@tanstack/react-query>@tanstack/query-core",
+      "@tanstack/react-query>@tanstack/query-persist-client-core"
+    ]
+  },
+  "arms": {
+    "seedA": {
+      "measures": "seed",
+      "note": "builds and tests the full declared scope at A"
+    },
+    "coldB": {
+      "measures": "control",
+      "note": "affected policy at B, no prior build or task state"
+    },
+    "warmB": {
+      "measures": "transfer-potential",
+      "note": "affected policy at B after state from cache-paths.txt was placed before setup; shows what a mechanism could carry, not what a customer build gets"
+    },
+    "automaticB": {
+      "measures": "customer-behaviour",
+      "note": "the same B commands with nothing copied by any script; reuse is whatever the normal build tools do with the paths the platform persists. Never pooled with warmB"
+    }
+  },
+  "cachePathsUsedBy": [
+    "warmB"
+  ],
+  "cachePathsExperimental": {
+    "nx-db": {
+      "file": "cache-paths-nx-db.txt",
+      "note": "Nx 20.1.3 keeps its task-cache index (sqlite, table cache_outputs) in .nx/workspace-data, outside .nx/cache. Transferring .nx/cache without it restores no task (0 of 9 in the qualification); with it, 4 of 9 tasks are restored. A machine-trusted index is not a supported portable store: use only as a labelled transfer-potential experiment."
+    }
+  },
+  "preserve": [
+    ".nx",
+    "**/node_modules",
+    "packages/*/build",
+    "packages/*/dist-ts",
+    "packages/*/coverage"
+  ]
+}

@@ -1,0 +1,10 @@
+pnpm-store
+tanstack-query/.nx/cache
+tanstack-query/packages/query-core/build
+tanstack-query/packages/query-core/dist-ts
+tanstack-query/packages/query-persist-client-core/build
+tanstack-query/packages/query-persist-client-core/dist-ts
+tanstack-query/packages/react-query/build
+tanstack-query/packages/react-query/dist-ts
+tanstack-query/packages/react-query-persist-client/build
+tanstack-query/packages/react-query-persist-client/dist-ts

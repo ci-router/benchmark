@@ -1,0 +1,15 @@
+# The ignore crate's unit tests all create their scratch directory as $TMPDIR/rust-ignore/<counter> with a counter that
+# restarts at 0 in every process. Under nextest every test is its own process, so tests of that package collide on
+# the same directory unless they run one at a time. The group only serialises them; no test is skipped.
+[test-groups]
+ignore-scratch-dir = { max-threads = 1 }
+
+[[profile.incremental.overrides]]
+filter = 'package(ignore) and kind(lib)'
+test-group = 'ignore-scratch-dir'
+
+[profile.incremental]
+fail-fast = false
+
+[profile.incremental.junit]
+path = "junit.xml"

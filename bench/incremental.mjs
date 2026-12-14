@@ -22,6 +22,8 @@ export const ARM_CLASS = { seedA: 'seed', coldB: 'control', warmB: 'transfer-pot
  */
 export const UPLOAD_FILES = ['phase.json'];
 export const LOCAL_PATHS_FILE = 'local-only-effective-paths.json';
+export const LOCAL_REMOVED_FILE = 'local-only-removed-untracked.json';
+export const TRUSTED_NODE_MODULES_CAVEAT = 'restored node_modules trusted from A';
 export const FIXTURE_SCHEMA = 'incremental-fixture-v1';
 export const PHASE_SCHEMA = 'incremental-phase-v1';
 const SHA1 = /^[0-9a-f]{40}$/;
@@ -97,8 +99,34 @@ export function fixtureField(f, path) {
   return String(v);
 }
 
+/**
+ * Git runs against a restored .git with its own config, hooks, attributes and replace refs, none of which may change what
+ * the working tree bytes are. Every checkout and verification command ignores the global and system config, pins the
+ * settings that rewrite line endings, modes, filters or hooks, and ignores replace refs. bench/incremental-lib.sh pins the
+ * same list for the commands that write the tree.
+ */
+export const GIT_ISOLATION_CONFIG = {
+  'core.autocrlf': 'false',
+  'core.eol': 'lf',
+  'core.safecrlf': 'false',
+  'core.filemode': 'true',
+  'core.symlinks': 'true',
+  'core.sparseCheckout': 'false',
+  'core.fsmonitor': 'false',
+  'core.untrackedCache': 'false',
+  'core.attributesFile': '/dev/null',
+  'core.hooksPath': '/dev/null',
+  'diff.ignoreSubmodules': 'none',
+};
+const GIT_ISOLATION_ENV = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1' };
+
+function gitSpawn(repo, args, options = {}) {
+  const pins = Object.entries(GIT_ISOLATION_CONFIG).flatMap(([k, v]) => ['-c', `${k}=${v}`]);
+  return spawnSync('git', [...pins, '-C', repo, ...args], { encoding: 'utf8', ...options, env: { ...process.env, ...GIT_ISOLATION_ENV } });
+}
+
 function git(repo, args) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+  const r = gitSpawn(repo, args);
   if (r.status !== 0) throw fail(`git ${args[0]} failed`);
   return r.stdout.trim();
 }
@@ -126,7 +154,7 @@ export function cleanExcludes(patterns) {
 }
 
 function gitRaw(repo, args) {
-  return spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+  return gitSpawn(repo, args, { maxBuffer: 512 * 1024 * 1024 });
 }
 
 /** Every file git sees as untracked, ignored or not. */
@@ -187,6 +215,17 @@ export function cleanUntracked(f, repo) {
   const real = gitRaw(repo, ['clean', '-ffdxq', ...excludes]);
   if (real.status !== 0) throw fail('git clean failed');
   return { removed, preserved: [...f.preserve] };
+}
+
+/** The part of a deleted-file list that may enter phase.json: a count and the biggest top-level directories, never a file name. */
+export function summarizeRemoved(paths, { top = 8 } = {}) {
+  const byDir = new Map();
+  for (const p of paths) {
+    const key = p.includes('/') ? `${p.split('/')[0].slice(0, 48)}/` : '(top-level file)';
+    byDir.set(key, (byDir.get(key) ?? 0) + 1);
+  }
+  const sorted = [...byDir.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+  return { removedCount: paths.length, removedByTopLevel: Object.fromEntries(sorted.slice(0, top)), removedOtherTopLevel: sorted.slice(top).reduce((n, [, c]) => n + c, 0) };
 }
 
 /**
@@ -520,16 +559,17 @@ export function assertPlainPath(path) {
 
 // ---------- state, tools, host
 
-function walk(dir, visit) {
+function walk(dir, visit, onError = () => {}) {
   let entries;
   try {
     entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (e) {
+    if (e.code !== 'ENOENT') onError(dir);
     return;
   }
   for (const e of entries) {
     const full = join(dir, e.name);
-    if (e.isDirectory()) walk(full, visit);
+    if (e.isDirectory()) walk(full, visit, onError);
     else if (e.isFile()) visit(full);
   }
 }
@@ -537,7 +577,8 @@ function walk(dir, visit) {
 export function dirStats(dir) {
   let files = 0;
   let bytes = 0;
-  if (!existsSync(dir)) return { present: false, files: 0, bytes: 0 };
+  let unreadable = 0;
+  if (!existsSync(dir)) return { present: false, unknown: false, files: 0, bytes: 0 };
   walk(dir, (f) => {
     files++;
     try {
@@ -545,8 +586,8 @@ export function dirStats(dir) {
     } catch {
       /* a file vanished */
     }
-  });
-  return { present: files > 0, files, bytes };
+  }, () => unreadable++);
+  return { present: files > 0, unknown: unreadable > 0, files, bytes };
 }
 
 /**
@@ -557,8 +598,8 @@ export function nxDbRows(dir, env = process.env) {
   let names;
   try {
     names = readdirSync(dir).filter((n) => n.endsWith('.db'));
-  } catch {
-    return 0;
+  } catch (e) {
+    return e.code === 'ENOENT' ? 0 : null;
   }
   let total = 0;
   for (const n of names) {
@@ -578,13 +619,13 @@ export function nxDbRows(dir, env = process.env) {
 export function priorState(f, src, { targetDir, nxCache, nxData, env = process.env } = {}) {
   if (f.kind === 'rust') {
     const target = dirStats(targetDir ?? join(src, 'target'));
-    return { kind: 'rust', target, present: target.present };
+    return { kind: 'rust', target, unknown: target.unknown, present: target.present };
   }
   let nxEntries = 0;
   try {
     nxEntries = readdirSync(nxCache ?? join(src, '.nx', 'cache')).filter((n) => /^[0-9]+$/.test(n)).length;
-  } catch {
-    /* no cache */
+  } catch (e) {
+    nxEntries = e.code === 'ENOENT' ? 0 : null;
   }
   const dbRows = nxDbRows(nxData ?? join(src, '.nx', 'workspace-data'), env);
   const outputs = {};
@@ -594,10 +635,20 @@ export function priorState(f, src, { targetDir, nxCache, nxData, env = process.e
     outputs[name] = { build: existsSync(join(src, 'packages', dir, 'build')), distTs: existsSync(join(src, 'packages', dir, 'dist-ts')) };
   }
   const anyOutputs = Object.values(outputs).some((o) => o.build || o.distTs);
-  return { kind: 'ts', nxCacheEntries: nxEntries, nxDbRows: dbRows, outputs, present: nxEntries > 0 || (dbRows ?? 0) > 0 || anyOutputs };
+  const unknown = nxEntries === null || dbRows === null;
+  const present = (nxEntries ?? 0) > 0 || (dbRows ?? 0) > 0 || anyOutputs;
+  return { kind: 'ts', nxCacheEntries: nxEntries, nxDbRows: dbRows, outputs, unknown, present };
+}
+
+/** 'unknown' when a cache, index or directory could not be read; never reported as empty, and refused by a cold control. */
+export function stateStatus(state) {
+  if (!state) return 'unknown';
+  if (state.unknown) return 'unknown';
+  return state.present ? 'present' : 'empty';
 }
 
 export function assertColdState(arm, state) {
+  if (arm === 'coldB' && stateStatus(state) === 'unknown') throw fail('coldB could not read its prior build/task state (unreadable cache, index or directory): a cold control must prove it starts empty');
   if (arm === 'coldB' && state.present) throw fail('coldB found build/task state from an earlier run: a cold control must start empty');
 }
 
@@ -870,6 +921,11 @@ export function packageOfBinary(id) {
   return id.split(' ')[0].split('::')[0];
 }
 
+function pickCheckoutSummary(c) {
+  if (!c) return null;
+  return { removedCount: c.removedCount ?? null, removedByTopLevel: c.removedByTopLevel ?? {}, removedOtherTopLevel: c.removedOtherTopLevel ?? 0, preserved: c.preserved ?? [] };
+}
+
 /** Everything a later collector needs, from one arm's out directory. No raw logs, only names, counts, digests and timings. */
 export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
   assertArm(arm);
@@ -890,7 +946,7 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     selection,
     commandsDigest: commands?.digest ?? null,
     armClass: ARM_CLASS[arm],
-    checkout: readJson(join(out, 'checkout-clean.json')),
+    checkout: pickCheckoutSummary(readJson(join(out, 'checkout-clean.json'))),
     environment: readJson(join(out, 'environment.json')),
     priorState: readJson(join(out, 'state.json')),
     locations: { afterSetup: readJson(join(out, 'locations-after-setup.json')), afterRun: readJson(join(out, 'locations-after-run.json')) },
@@ -964,12 +1020,15 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
     checks.probeExpectsOwnSide = probe.side === probeSide(arm);
   }
   if (arm === 'coldB') {
-    checks.coldStartedEmpty = phase.priorState ? phase.priorState.present === false : false;
+    checks.coldStartedEmpty = stateStatus(phase.priorState) === 'empty';
     const reused = f.kind === 'rust' ? (phase.build?.workspace.fresh ?? 0) + (phase.build?.dependencies.fresh ?? 0) : Object.values(phase.nx ?? {}).reduce((n, x) => n + x.restored, 0);
     checks.coldRestoredNothing = reused === 0;
   }
-  phase.warmStatePresent = arm === 'warmB' ? Boolean(phase.priorState?.present) : null;
-  phase.platformStatePresent = arm === 'automaticB' ? Boolean(phase.priorState?.present) : null;
+  phase.priorStateStatus = stateStatus(phase.priorState);
+  const presence = phase.priorStateStatus === 'unknown' ? 'unknown' : phase.priorStateStatus === 'present';
+  phase.warmStatePresent = arm === 'warmB' ? presence : null;
+  phase.platformStatePresent = arm === 'automaticB' ? presence : null;
+  phase.caveats = f.kind === 'ts' && (arm === 'warmB' || arm === 'automaticB') ? [TRUSTED_NODE_MODULES_CAVEAT] : [];
   phase.checks = checks;
   phase.failedStep = failedStep?.name ?? null;
   phase.status = !Object.values(checks).every(Boolean) ? 'failed' : probe ? 'ok' : 'incomplete';
@@ -980,8 +1039,25 @@ export function buildPhaseArtifact(f, arm, out, { src, harness } = {}) {
  * Cold B and either warm B (transfer potential) or automatic B (customer behaviour) must have run identical commands,
  * selection, settings, tools and executed tests. The result says which pair it is, so a collector never pools the two.
  */
+/** The fields compareB compares. A phase missing any of them proves nothing, so it fails instead of comparing equal to another phase missing the same one. */
+export function missingEvidence(p) {
+  const missing = [];
+  if (typeof p.commandsDigest !== 'string' || p.commandsDigest === '') missing.push('commandsDigest');
+  if (!p.selection) missing.push('selection');
+  if (!p.settings) missing.push('settings');
+  if (!p.tools) missing.push('tools');
+  if (!p.head?.commit || !p.head?.tree) missing.push('checkout (head)');
+  const executed = p.tests?.nextest ? p.tests.nextest.executed : Object.values(p.tests?.byProject ?? {}).reduce((n, v) => n + v.executed, 0);
+  if (!(executed > 0)) missing.push('tests manifest');
+  return missing;
+}
+
 export function compareB(cold, other) {
   const problems = [];
+  for (const p of [cold, other]) {
+    const missing = missingEvidence(p);
+    if (missing.length) problems.push(`${p.arm} lacks evidence: ${missing.join(', ')}`);
+  }
   if (cold.arm !== 'coldB' || !['warmB', 'automaticB'].includes(other.arm)) problems.push('arms are not coldB and warmB or automaticB');
   for (const p of [cold, other]) if (p.status !== 'ok') problems.push(`${p.arm} did not pass (status ${p.status})`);
   if (cold.commandsDigest !== other.commandsDigest) problems.push('command digests differ');
@@ -998,6 +1074,12 @@ export function compareB(cold, other) {
 export function compareAllB(phases) {
   const byArm = Object.fromEntries(phases.map((p) => [p.arm, p]));
   const problems = [];
+  const seen = new Set();
+  for (const p of phases) {
+    if (seen.has(p.arm)) problems.push(`${p.arm} appears more than once: one phase per arm`);
+    seen.add(p.arm);
+  }
+  if (problems.length) return problems;
   if (!byArm.coldB) return ['coldB is missing'];
   if (!byArm.warmB && !byArm.automaticB) return ['neither warmB nor automaticB is present'];
   for (const arm of ['warmB', 'automaticB']) if (byArm[arm]) problems.push(...compareB(byArm.coldB, byArm[arm]).map((m) => `${arm}: ${m}`));
@@ -1128,10 +1210,12 @@ const COMMANDS = {
     writeJson(join(out, 'host.json'), hostInfo(src));
     const state = priorState(f, src, { targetDir: effective.paths.targetDir, nxCache: effective.paths.nxCache, nxData: effective.paths.nxData });
     writeJson(join(out, 'state.json'), state);
-    if (arm === 'coldB' && state.present) {
+    try {
+      assertColdState(arm, state);
+    } catch (e) {
       writeFileSync(join(out, 'steps.jsonl'), '');
       writePhase(ctx);
-      throw fail('coldB found build/task state from an earlier run: a cold control must start empty');
+      throw e;
     }
     const selPath = join(out, 'selection.json');
     if (!existsSync(selPath)) throw fail('run select first: selection.json is missing');
@@ -1206,7 +1290,8 @@ const COMMANDS = {
     need(args, 'fixture', 'repo', 'out');
     const f = loadFixture(args.fixture);
     const r = cleanUntracked(f, args.repo);
-    writeJson(join(resolve(args.out), 'checkout-clean.json'), { removedUntracked: r.removed, preserved: r.preserved });
+    writeJson(join(resolve(args.out), LOCAL_REMOVED_FILE), r.removed);
+    writeJson(join(resolve(args.out), 'checkout-clean.json'), { ...summarizeRemoved(r.removed), preserved: r.preserved });
     console.log(`checkout clean: removed ${r.removed.length} untracked path(s), preserved ${r.preserved.join(', ')}`);
   },
   'assert-path'(args) {

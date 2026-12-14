@@ -624,7 +624,7 @@ test('TS prior state: coldB is refused when Nx cache entries or build outputs ex
 });
 
 test('compareB flags differing commands, selections and tools between cold and warm', () => {
-  const base = { arm: 'coldB', status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' } };
+  const base = { arm: 'coldB', status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' }, tests: { byProject: { a: { executed: 3, idsDigest: 'x' } } } };
   assert.deepEqual(inc.compareB(base, { ...base, arm: 'warmB' }), []);
   assert.deepEqual(inc.compareB(base, { ...base, arm: 'warmB', commandsDigest: 'e' }), ['command digests differ']);
   assert.ok(inc.compareB(base, { ...base, arm: 'warmB', tools: { rustc: '2' }, selection: { packages: ['b'] } }).length === 2);
@@ -818,7 +818,7 @@ function checkoutHarness() {
   writeFileSync(fixture, JSON.stringify(f));
   const dest = join(dir, 'dest');
   const co = (arm) => spawnSync('bash', ['-c', `set -eu; . "${root}/bench/incremental-lib.sh"; inc_checkout "${fixture}" "${root}" "${arm}" "${dest}" "${dir}/out"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1' } });
-  return { ...g, f, dest, co, dir, cleaned: () => JSON.parse(readFileSync(join(dir, 'out', 'checkout-clean.json'), 'utf8')) };
+  return { ...g, f, dest, co, dir, cleaned: () => ({ ...JSON.parse(readFileSync(join(dir, 'out', 'checkout-clean.json'), 'utf8')), removedUntracked: JSON.parse(readFileSync(join(dir, 'out', 'local-only-removed-untracked.json'), 'utf8')) }) };
 }
 
 test('inc_checkout: build outputs and caches restored before setup survive, and the checkout is the exact pinned commit with a clean tracked tree', async () => {
@@ -957,8 +957,10 @@ test('inc_checkout: an untracked directory standing where a tracked file belongs
 
 test('the phase records what the checkout removed', () => {
   const out = tsOut('', {});
-  writeFileSync(join(out, 'checkout-clean.json'), JSON.stringify({ removedUntracked: ['.cargo'], preserved: ['target'] }));
-  assert.deepEqual(inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out }).checkout, { removedUntracked: ['.cargo'], preserved: ['target'] });
+  writeFileSync(join(out, 'checkout-clean.json'), JSON.stringify({ removedUntracked: ['.cargo/config'], removedCount: 2, removedByTopLevel: { '.cargo/': 2 }, removedOtherTopLevel: 0, preserved: ['target'] }));
+  const checkout = inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out }).checkout;
+  assert.deepEqual(checkout, { removedCount: 2, removedByTopLevel: { '.cargo/': 2 }, removedOtherTopLevel: 0, preserved: ['target'] });
+  assert.ok(!JSON.stringify(checkout).includes('config'), 'a raw file name never reaches phase.json');
 });
 
 // -- effective Nx cache and index in the cold gate
@@ -1151,4 +1153,121 @@ test('Nx cloud is judged by the environment and by remote-cache markers, not by 
   const remote = mk();
   writeFileSync(join(remote, 'build.stdout'), '> nx run @tanstack/query-core:build  [remote cache]\n');
   assert.equal(inc.buildPhaseArtifact(tsFixture, 'warmB', remote, { src: remote }).checks.nxCloudDisabled, false);
+});
+
+// ---------- Sol round 4: unknown state, evidence, git isolation, summaries
+
+test('Nx prior state: an unreadable cache directory or index is unknown, distinct from empty, and a cold control refuses it', () => {
+  const src = tmp('inc-unknown-');
+  const empty = inc.priorState(tsFixture, src);
+  assert.equal(inc.stateStatus(empty), 'empty');
+  const notADir = join(src, 'not-a-dir');
+  writeFileSync(notADir, 'x');
+  for (const opts of [{ nxCache: notADir }, { nxData: notADir }]) {
+    const state = inc.priorState(tsFixture, src, opts);
+    assert.equal(inc.stateStatus(state), 'unknown', JSON.stringify(opts));
+    assert.equal(state.unknown, true);
+    assert.throws(() => inc.assertColdState('coldB', state), /could not read/);
+    assert.doesNotThrow(() => inc.assertColdState('warmB', state));
+  }
+  const unreadableDb = join(src, 'workspace-data');
+  mkdirSync(unreadableDb);
+  writeFileSync(join(unreadableDb, 'x.db'), 'not a sqlite database');
+  assert.equal(inc.stateStatus(inc.priorState(tsFixture, src, { nxData: unreadableDb })), 'unknown');
+  assert.equal(inc.nxDbRows(join(src, 'absent-dir')), 0);
+});
+
+test('the phase records an unknown prior state distinctly and a cold control with unknown state fails its checks', () => {
+  const [react, persist] = tsFixture.expectedAffected;
+  const log = [`> nx run ${react}:"test:lib"`, `> nx run ${persist}:"test:lib"`].join('\n');
+  const out = tsOut(log, { [react]: 1, [persist]: 1 });
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ kind: 'ts', nxCacheEntries: 0, nxDbRows: null, outputs: {}, unknown: true, present: false }));
+  const cold = inc.buildPhaseArtifact(tsFixture, 'coldB', out, { src: out });
+  assert.equal(cold.priorStateStatus, 'unknown');
+  assert.equal(cold.checks.coldStartedEmpty, false);
+  const warm = inc.buildPhaseArtifact(tsFixture, 'warmB', out, { src: out });
+  assert.equal(warm.warmStatePresent, 'unknown');
+});
+
+test('compareB: evidence missing from a phase fails, two phases missing the same field do not compare equal', () => {
+  const base = { arm: 'coldB', status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' }, tests: { byProject: { a: { executed: 3, idsDigest: 'x' } } } };
+  const warm = { ...base, arm: 'warmB' };
+  assert.deepEqual(inc.compareB(base, warm), []);
+  for (const [field, value] of [['commandsDigest', null], ['head', null], ['tests', null], ['tests', { byProject: {} }], ['selection', null], ['tools', null]]) {
+    const both = inc.compareB({ ...base, [field]: value }, { ...warm, [field]: value });
+    assert.ok(both.length > 0, `${field} missing on both phases`);
+    assert.ok(inc.compareB(base, { ...warm, [field]: value }).length > 0, `${field} missing on one phase`);
+  }
+  assert.ok(inc.compareB({ ...base, head: {} }, { ...warm, head: {} }).some((m) => /checkout/.test(m)));
+  assert.ok(inc.compareB({ ...base, commandsDigest: undefined }, { ...warm, commandsDigest: undefined }).some((m) => /commandsDigest/.test(m)));
+});
+
+test('compareAllB rejects two phases for the same arm instead of keeping the last', () => {
+  const base = { arm: 'coldB', status: 'ok', commandsDigest: 'd', selection: { packages: ['a'] }, settings: { x: 1 }, tools: { rustc: '1' }, head: { commit: 'c', tree: 't' }, tests: { byProject: { a: { executed: 3, idsDigest: 'x' } } } };
+  const warm = { ...base, arm: 'warmB', armClass: 'transfer-potential' };
+  assert.deepEqual(inc.compareAllB([base, warm]), []);
+  const bad = { ...warm, commandsDigest: 'other' };
+  assert.ok(inc.compareAllB([base, bad, warm]).some((m) => /warmB appears more than once/.test(m)));
+  assert.ok(inc.compareAllB([base, warm, bad]).some((m) => /warmB appears more than once/.test(m)));
+  assert.ok(inc.compareAllB([base, base, warm]).some((m) => /coldB appears more than once/.test(m)));
+});
+
+test('git isolation: the JS and shell lists pin the same settings', () => {
+  const sh = readFileSync(join(root, 'bench', 'incremental-lib.sh'), 'utf8');
+  const body = sh.slice(sh.indexOf('inc_git() {'), sh.indexOf('\n}\n', sh.indexOf('inc_git() {')));
+  const pinned = Object.fromEntries([...body.matchAll(/-c ([a-zA-Z.]+)=(\S+)/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(pinned, inc.GIT_ISOLATION_CONFIG);
+  assert.match(body, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/);
+});
+
+test('verifyGit ignores the repository config: a CRLF working tree is not hidden by core.autocrlf=true in a restored .git/config', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('warmB').status, 0);
+  assert.equal(inc.verifyGit(h.f, h.dest, 'warmB').commit, h.f.b.commit);
+  spawnSync('git', ['-C', h.dest, 'config', 'core.autocrlf', 'true']);
+  writeFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'b\r\n');
+  assert.equal(spawnSync('git', ['-C', h.dest, 'diff', '--quiet', 'HEAD', '--']).status, 0, 'plain git is fooled by autocrlf');
+  assert.throws(() => inc.verifyGit(h.f, h.dest, 'warmB'), /tracked tree is not clean|differs from the pinned commit/);
+});
+
+test('inc_checkout: a restored .git/config with autocrlf, a smudge filter and a hook cannot change the written bytes', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  const marker = join(h.dir, 'HOOK-RAN');
+  const hook = join(h.dest, '.git', 'hooks', 'post-checkout');
+  mkdirSync(dirname(hook), { recursive: true });
+  writeFileSync(hook, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+  const cfg = join(h.dest, '.git', 'config');
+  writeFileSync(cfg, `${readFileSync(cfg, 'utf8')}[core]\n\tautocrlf = true\n\teol = crlf\n\thooksPath = ${join(h.dest, '.git', 'hooks')}\n[filter "x"]\n\tsmudge = sed s/b/EVIL/\n`);
+  writeFileSync(join(h.dest, '.git', 'info', 'attributes'), '* filter=x text eol=crlf\n');
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+  assert.ok(!existsSync(marker), 'no hook ran');
+  assert.equal(inc.verifyGit(h.f, h.dest, 'warmB').commit, h.f.b.commit);
+});
+
+test('the phase artifact lists removed files only as a count and bounded top-level directory counts', () => {
+  const many = Array.from({ length: 40 }, (_, i) => `dir${i}/secret-name-${i}.txt`).concat(['top-secret-file.txt', 'a/b/c.txt']);
+  const sum = inc.summarizeRemoved(many);
+  assert.equal(sum.removedCount, 42);
+  assert.equal(Object.keys(sum.removedByTopLevel).length, 8);
+  assert.equal(sum.removedByTopLevel['(top-level file)'], 1);
+  assert.equal(Object.values(sum.removedByTopLevel).reduce((n, c) => n + c, 0) + sum.removedOtherTopLevel, 42);
+  assert.ok(!JSON.stringify(sum).includes('secret'));
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  writeFileSync(join(h.dest, 'host-specific-name.txt'), 'x');
+  assert.equal(h.co('warmB').status, 0);
+  const summary = JSON.parse(readFileSync(join(h.dir, 'out', 'checkout-clean.json'), 'utf8'));
+  assert.ok(!JSON.stringify(summary).includes('host-specific-name'));
+  assert.equal(summary.removedByTopLevel['(top-level file)'], 1);
+  assert.ok(JSON.parse(readFileSync(join(h.dir, 'out', 'local-only-removed-untracked.json'), 'utf8')).includes('host-specific-name.txt'));
+  assert.ok(!inc.UPLOAD_FILES.includes('local-only-removed-untracked.json'));
+});
+
+test('a warm or automatic TS phase records that restored node_modules are trusted from A; seedA, coldB and rust carry no caveat', () => {
+  const out = tsOut('', {});
+  for (const arm of ['warmB', 'automaticB']) assert.deepEqual(inc.buildPhaseArtifact(tsFixture, arm, out, { src: out }).caveats, [inc.TRUSTED_NODE_MODULES_CAVEAT]);
+  for (const arm of ['seedA', 'coldB']) assert.deepEqual(inc.buildPhaseArtifact(tsFixture, arm, out, { src: out }).caveats, []);
 });

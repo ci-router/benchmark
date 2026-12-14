@@ -1,12 +1,14 @@
 # shellcheck shell=bash
 # Shared shell helpers of the incremental-v1 fixtures. Sourced, not executed; callers set `set -eu` and `set -o pipefail`.
-# An arm is the phase of the three-job slot: seedA builds and tests the full declared scope at commit A, coldB and
-# warmB run the affected policy at commit B. coldB and warmB execute byte-identical commands.
+# An arm is one phase of a slot: seedA builds and tests the full declared scope at commit A; coldB, warmB and automaticB
+# run the affected policy at commit B with byte-identical commands. They differ only in what state exists beforehand:
+# none (coldB), state placed from cache-paths.txt (warmB, transfer potential), or whatever the platform persists
+# (automaticB, customer behaviour).
 
 inc_arm() {
   case "${1:-}" in
-    seedA | coldB | warmB) printf '%s\n' "$1" ;;
-    *) echo "arm must be seedA, coldB or warmB" >&2; return 2 ;;
+    seedA | coldB | warmB | automaticB) printf '%s\n' "$1" ;;
+    *) echo "arm must be seedA, coldB, warmB or automaticB" >&2; return 2 ;;
   esac
 }
 
@@ -15,7 +17,10 @@ inc_out() {
   printf '%s\n' "${INC_OUT:-$(bench_dir)/incremental-out/$1}"
 }
 
-# Fetch the exact A and B commits into a clean checkout at <dir> and check out A (seedA) or B (coldB, warmB).
+# Put the checkout at the exact A (seedA) or B (coldB, warmB, automaticB) commit, in place and without disturbing state that
+# was restored into the directory before setup. The directory may be empty, hold only restored build outputs and caches, or
+# already be a checkout of A. Only tracked files whose content differs from the target commit are rewritten; untracked build
+# outputs and caches survive, unchanged inputs keep their modification times, and no time is ever set by hand.
 # Usage: inc_checkout <fixture.json> <repo-root> <arm> <dir>
 # The checkout keeps A as the parent of B, so Nx can compute the affected projects from the two real commits.
 inc_checkout() {
@@ -27,16 +32,23 @@ inc_checkout() {
   a=$(node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field a.commit)
   b=$(node "$root/bench/incremental.mjs" fixture-field --fixture "$fixture" --field b.commit)
   mkdir -p "$src"
-  find "$src" -mindepth 1 -maxdepth 1 ! -name target ! -name node_modules ! -name .nx -exec rm -rf {} +
   git -C "$src" init -q
-  git -C "$src" remote add origin "$repo"
+  if git -C "$src" remote get-url origin >/dev/null 2>&1; then
+    git -C "$src" remote set-url origin "$repo"
+  else
+    git -C "$src" remote add origin "$repo"
+  fi
   git -C "$src" fetch -q --depth 2 origin "$b"
   git -C "$src" cat-file -e "$a^{commit}"
   if [ "$arm" = seedA ]; then
-    git -C "$src" checkout -q -f --detach "$a"
+    target=$a
   else
-    git -C "$src" checkout -q -f --detach "$b"
+    target=$b
   fi
+  git -C "$src" reset -q --mixed "$target"
+  git -C "$src" update-index -q --refresh || true
+  git -C "$src" checkout -q -- .
+  git -C "$src" checkout -q --detach "$target"
   node "$root/bench/incremental.mjs" verify-git --fixture "$fixture" --repo "$src" --arm "$arm"
 }
 

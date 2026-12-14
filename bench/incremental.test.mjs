@@ -420,7 +420,7 @@ case "$1" in
   --version) echo "cargo 1.98.0";;
   build) printf '${lines}\\n';;
   test) case "$*" in *--doc*) echo "test result: ok. 3 passed; 0 failed; 0 ignored";; *) printf '${lines}\\n';; esac;;
-  nextest) case "$2" in --version) echo "cargo-nextest 0.9.98";; *) mkdir -p target/nextest/incremental; printf '%s' '${junit}' > target/nextest/incremental/junit.xml;; esac;;
+  nextest) case "$2" in --version) echo "cargo-nextest 0.9.98";; *) T="\${CARGO_TARGET_DIR:-target}"; mkdir -p "$T/nextest/incremental"; printf '%s' '${junit}' > "$T/nextest/incremental/junit.xml";; esac;;
 esac
 `,
   );
@@ -445,7 +445,7 @@ function phaseSetup(arm, opts = {}) {
   const bin = fakeCargo(g.dir, { ...opts, testPackages: opts.testPackages ?? sel.packages });
   const log = join(g.dir, 'cargo.log');
   writeFileSync(log, '');
-  const run = () => node(['build-test', '--fixture', fixture, '--arm', arm, '--src', g.repo, '--out', out, '--harness', opts.harness ?? g.dir], { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, HOME: g.dir, GIT_CONFIG_GLOBAL: g.env.GIT_CONFIG_GLOBAL });
+  const run = () => node(['build-test', '--fixture', fixture, '--arm', arm, '--src', g.repo, '--out', out, '--harness', opts.harness ?? g.dir], { PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, HOME: g.dir, GIT_CONFIG_GLOBAL: g.env.GIT_CONFIG_GLOBAL, ...(opts.env ?? {}) });
   const phase = () => JSON.parse(readFileSync(join(out, 'phase.json'), 'utf8'));
   return { ...g, out, run, log, phase };
 }
@@ -482,7 +482,7 @@ test('cold control: coldB refuses to start when build state is present and recor
   assert.equal(r.status, 1);
   assert.match(r.stderr, /cold control must start empty/);
   assert.equal(s.phase().checks.coldStartedEmpty, false);
-  assert.equal(readFileSync(s.log, 'utf8').split('\n').filter((l) => l && !/--version/.test(l)).length, 0, 'no build command ran');
+  assert.equal(readFileSync(s.log, 'utf8').split('\n').filter((l) => l && !/--version|^metadata /.test(l)).length, 0, 'no build command ran');
 });
 
 test('no re-run of A inside B: cold and warm B issue the same cargo commands, none naming the workspace or the unselected packages', () => {
@@ -492,7 +492,7 @@ test('no re-run of A inside B: cold and warm B issue the same cargo commands, no
     const s = phaseSetup(arm, { harness });
     const r = s.run();
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    logs.push(readFileSync(s.log, 'utf8').split('\n').filter((l) => l && !/--version/.test(l)));
+    logs.push(readFileSync(s.log, 'utf8').split('\n').filter((l) => l && !/--version|^metadata /.test(l)));
     const p = s.phase();
     assert.equal(p.checks.onlySelectedPackagesTested, true);
     assert.deepEqual(p.selection.packages, ['globset', 'grep']);
@@ -668,4 +668,207 @@ test('the setup scripts write their environment files only through inc_write_env
     assert.ok(text.includes('inc_write_env'), w);
     assert.ok(!/<<-?\s*['"]?[A-Z_]*EOF/.test(text), `${w} must not generate shell with a heredoc`);
   }
+});
+
+// ---------- automaticB, labels, effective locations and environment identity
+
+test('arms: automaticB is a B arm with the same commands as coldB and warmB, labelled customer behaviour, never transfer potential', () => {
+  assert.deepEqual(inc.ARMS, ['seedA', 'coldB', 'warmB', 'automaticB']);
+  assert.equal(inc.isB('automaticB'), true);
+  assert.equal(inc.probeSide('automaticB'), 'B');
+  for (const f of [rustFixture, tsFixture]) {
+    assert.equal(f.arms.warmB.measures, 'transfer-potential');
+    assert.equal(f.arms.automaticB.measures, 'customer-behaviour');
+    assert.deepEqual(f.cachePathsUsedBy, ['warmB']);
+    assert.equal(inc.ARM_CLASS.automaticB, 'customer-behaviour');
+    assert.equal(inc.ARM_CLASS.warmB, 'transfer-potential');
+  }
+  const bad = structuredClone(rustFixture);
+  bad.arms.warmB.measures = 'customer-behaviour';
+  assert.throws(() => inc.validateFixture(bad), /transfer-potential/);
+  for (const [f, sel] of [[rustFixture, { packages: rustFixture.expectedAffected }], [tsFixture, { projects: tsFixture.expectedAffected }]]) {
+    const [cold, warm, auto] = ['coldB', 'warmB', 'automaticB'].map((a) => JSON.stringify(inc.commandManifest(f, a, sel)));
+    assert.equal(cold, warm);
+    assert.equal(cold, auto);
+  }
+  const shell = (arm) => spawnSync('bash', ['-c', `. "${root}/bench/incremental-lib.sh"; inc_arm "${arm}"`], { encoding: 'utf8' });
+  assert.equal(shell('automaticB').status, 0);
+  assert.notEqual(shell('automatic').status, 0);
+});
+
+test('compareB pairs the cold control with warmB or automaticB and names the pair, compareAllB never mixes them', () => {
+  const mk = (arm, extra = {}) => ({ arm, armClass: inc.ARM_CLASS[arm], commandsDigest: 'd', selection: { packages: ['a'] }, settings: {}, tools: {}, head: { commit: 'c', tree: 't' }, tests: { nextest: { idsDigest: 'x', executed: 3 }, doctest: { passed: 1 } }, ...extra });
+  assert.deepEqual(inc.compareB(mk('coldB'), mk('automaticB')), []);
+  assert.deepEqual(inc.compareB(mk('coldB'), mk('warmB')), []);
+  assert.ok(inc.compareB(mk('warmB'), mk('automaticB')).length > 0, 'only the cold control is a partner');
+  assert.ok(inc.compareB(mk('coldB'), mk('seedA')).length > 0);
+  assert.deepEqual(inc.compareB(mk('coldB'), mk('automaticB', { commandsDigest: 'e' })), ['command digests differ']);
+  assert.deepEqual(inc.compareAllB([mk('coldB'), mk('warmB'), mk('automaticB')]), []);
+  assert.deepEqual(inc.compareAllB([mk('coldB'), mk('warmB'), mk('automaticB', { commandsDigest: 'e' })]), ['automaticB: command digests differ']);
+  assert.deepEqual(inc.compareAllB([mk('coldB'), mk('warmB', { armClass: 'customer-behaviour' }), mk('automaticB')]), ['warmB and automaticB carry the same arm class']);
+  assert.deepEqual(inc.compareAllB([mk('warmB')]), ['coldB is missing']);
+});
+
+test('automaticB runs the cold commands, accepts whatever state the platform provides, and records it as platform state', () => {
+  const harness = tmp('inc-harness-');
+  const logs = {};
+  const phases = {};
+  for (const arm of ['coldB', 'automaticB']) {
+    const s = phaseSetup(arm, { harness });
+    if (arm === 'automaticB') {
+      mkdirSync(join(s.repo, 'target', 'debug'), { recursive: true });
+      writeFileSync(join(s.repo, 'target', 'debug', 'x.o'), 'state');
+    }
+    const r = s.run();
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    logs[arm] = readFileSync(s.log, 'utf8').split('\n').filter((l) => l && !/--version|^metadata /.test(l));
+    phases[arm] = s.phase();
+  }
+  assert.deepEqual(logs.coldB, logs.automaticB);
+  assert.equal(phases.automaticB.armClass, 'customer-behaviour');
+  assert.equal(phases.automaticB.platformStatePresent, true);
+  assert.equal(phases.automaticB.warmStatePresent, null);
+  assert.equal(phases.coldB.armClass, 'control');
+  assert.equal(phases.coldB.platformStatePresent, null);
+  assert.equal(phases.coldB.commandsDigest, phases.automaticB.commandsDigest);
+});
+
+test('automaticB refuses a checkout under a .cache directory, which would be a hidden whole-directory transfer', () => {
+  assert.throws(() => inc.assertAutomaticPath('automaticB', '/home/u/.cache/bench/ripgrep'), /\.cache/);
+  assert.doesNotThrow(() => inc.assertAutomaticPath('automaticB', '/home/u/bench/ripgrep'));
+  assert.doesNotThrow(() => inc.assertAutomaticPath('warmB', '/home/u/.cache/bench/ripgrep'));
+});
+
+test('state checks follow the effective target directory, not just <checkout>/target', () => {
+  const external = tmp('inc-target-');
+  mkdirSync(join(external, 'debug'));
+  writeFileSync(join(external, 'debug', 'x.o'), 'state');
+  const s = phaseSetup('coldB', { env: { CARGO_TARGET_DIR: external } });
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /cold control must start empty/);
+  const state = JSON.parse(readFileSync(join(s.out, 'state.json'), 'utf8'));
+  assert.equal(state.target.files, 1);
+  const warm = phaseSetup('warmB', { env: { CARGO_TARGET_DIR: external } });
+  assert.equal(warm.run().status, 0);
+  const p = warm.phase();
+  assert.equal(p.warmStatePresent, true);
+  const target = p.locations.afterSetup.find((l) => l.role === 'target');
+  assert.equal(target.files, 1);
+  assert.notEqual(target.where, 'checkout');
+  assert.equal(target.source, 'env');
+});
+
+test('the phase records the effective build and store locations after setup and after the run, without host paths', () => {
+  const s = phaseSetup('warmB');
+  mkdirSync(join(s.repo, 'target', 'debug'), { recursive: true });
+  writeFileSync(join(s.repo, 'target', 'debug', 'x.o'), 'state');
+  assert.equal(s.run().status, 0);
+  const p = s.phase();
+  const roles = (l) => l.map((x) => x.role).sort();
+  assert.deepEqual(roles(p.locations.afterSetup), ['cargo-git', 'cargo-registry', 'rustup-home', 'target']);
+  assert.deepEqual(roles(p.locations.afterRun), roles(p.locations.afterSetup));
+  const t = p.locations.afterSetup.find((l) => l.role === 'target');
+  assert.equal(t.where, 'checkout');
+  assert.equal(t.relative, 'target');
+  assert.equal(t.present, true);
+  assert.equal(p.locations.afterSetup.find((l) => l.role === 'cargo-registry').present, false);
+  assert.ok(!JSON.stringify(p.locations).includes(s.dir), 'no absolute host path in the artifact');
+  assert.match(p.environment.id, /^[0-9a-f]{12}$/);
+});
+
+test('describeLocation names where a directory sits and counts what it holds', () => {
+  const base = tmp('inc-loc-');
+  const src = join(base, 'src');
+  const bench = join(base, 'bench');
+  mkdirSync(join(src, '.nx', 'cache', '123'), { recursive: true });
+  writeFileSync(join(src, '.nx', 'cache', '123', 'a'), 'abc');
+  mkdirSync(bench);
+  const ctx = { src, bench, home: base };
+  const a = inc.describeLocation('nx-cache', join(src, '.nx', 'cache'), ctx);
+  assert.deepEqual([a.where, a.relative, a.present, a.files, a.bytes], ['checkout', '.nx/cache', true, 1, 3]);
+  assert.equal(inc.describeLocation('store', join(bench, 'pnpm-store'), ctx).where, 'bench');
+  assert.equal(inc.describeLocation('x', join(base, 'elsewhere'), ctx).where, 'home');
+  const o = inc.describeLocation('y', '/var/lib/other', ctx);
+  assert.deepEqual([o.where, o.relative, o.present], ['other', null, false]);
+});
+
+test('environment identity differs per user, home, bench and checkout, and distinctEnvironments names every shared facet', () => {
+  const a = inc.environmentIdentity({ src: '/h/a/b/src', bench: '/h/a/b', env: { HOME: '/h/a', USER: 'a' }, uid: 1 });
+  const b = inc.environmentIdentity({ src: '/h/b/x/src', bench: '/h/b/x', env: { HOME: '/h/b', USER: 'b' }, uid: 2 });
+  assert.equal(a.user === b.user || a.home === b.home || a.bench === b.bench || a.checkout === b.checkout, false);
+  assert.notEqual(a.id, b.id);
+  assert.deepEqual(inc.distinctEnvironments(a, b), ['machine'].filter((f) => a[f] === b[f]));
+  const same = inc.environmentIdentity({ src: '/h/a/b/src', bench: '/h/a/b', env: { HOME: '/h/a', USER: 'a' }, uid: 1 });
+  assert.deepEqual(inc.distinctEnvironments(a, same), ['user', 'home', 'bench', 'checkout', 'machine']);
+});
+
+// ---------- inc_checkout keeps state restored before setup
+
+function checkoutHarness() {
+  const g = gitRepo();
+  const f = g.fixture;
+  f.repository = 'https://github.com/example/remote.git';
+  const dir = tmp('inc-co-');
+  const cfg = join(dir, 'gitconfig');
+  writeFileSync(cfg, `${readFileSync(g.env.GIT_CONFIG_GLOBAL, 'utf8')}[url "file://${g.repo}"]\n\tinsteadOf = https://github.com/example/remote.git\n`);
+  const fixture = join(dir, 'fixture.json');
+  writeFileSync(fixture, JSON.stringify(f));
+  const dest = join(dir, 'dest');
+  const co = (arm) => spawnSync('bash', ['-c', `set -eu; . "${root}/bench/incremental-lib.sh"; inc_checkout "${fixture}" "${root}" "${arm}" "${dest}"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1' } });
+  return { ...g, f, dest, co, dir };
+}
+
+test('inc_checkout: build outputs and caches restored before setup survive, and the checkout is the exact pinned commit with a clean tracked tree', async () => {
+  const { fs } = { fs: await import('node:fs') };
+  const h = checkoutHarness();
+  const old = new Date('2001-02-03T04:05:06Z');
+  const restored = [join(h.dest, 'packages', 'react-query', 'build', 'index.js'), join(h.dest, 'packages', 'react-query', 'dist-ts', 'a.d.ts'), join(h.dest, 'target', 'debug', 'x.o'), join(h.dest, '.nx', 'cache', '123', 'out')];
+  for (const p of restored) {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, `restored ${p}`);
+    fs.utimesSync(p, old, old);
+  }
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  for (const p of restored) {
+    assert.equal(readFileSync(p, 'utf8'), `restored ${p}`);
+    assert.equal(fs.statSync(p).mtime.getTime(), old.getTime(), `${p} keeps its time`);
+  }
+  assert.equal(h.git === undefined, false);
+  const head = spawnSync('git', ['-C', h.dest, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(head, h.f.b.commit);
+  assert.equal(spawnSync('git', ['-C', h.dest, 'status', '--porcelain', '--untracked-files=no'], { encoding: 'utf8' }).stdout, '');
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+  assert.equal(inc.verifyGit(h.f, h.dest, 'warmB').commit, h.f.b.commit);
+});
+
+test('inc_checkout: moving an existing A checkout to B rewrites only the changed file and keeps unchanged inputs and outputs untouched', async () => {
+  const fs = await import('node:fs');
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'a\n');
+  const lock = join(h.dest, 'Cargo.lock');
+  const out = join(h.dest, 'target', 'debug', 'x.o');
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, 'built at A');
+  const lockBefore = fs.statSync(lock);
+  const outBefore = fs.statSync(out);
+  const r = h.co('coldB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
+  assert.equal(fs.statSync(lock).mtimeMs, lockBefore.mtimeMs, 'unchanged input keeps its time');
+  assert.equal(fs.statSync(lock).ino, lockBefore.ino, 'unchanged input is not rewritten');
+  assert.equal(fs.statSync(out).mtimeMs, outBefore.mtimeMs);
+  assert.equal(readFileSync(out, 'utf8'), 'built at A');
+  assert.equal(inc.verifyGit(h.f, h.dest, 'coldB').commit, h.f.b.commit);
+});
+
+test('inc_checkout: a source file edited in a restored checkout is reset to the pinned commit', () => {
+  const h = checkoutHarness();
+  assert.equal(h.co('seedA').status, 0);
+  writeFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'tampered\n');
+  const r = h.co('warmB');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(h.dest, 'crates', 'globset', 'lib.rs'), 'utf8'), 'b\n');
 });

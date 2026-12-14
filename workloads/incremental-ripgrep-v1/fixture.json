@@ -62,7 +62,9 @@
     "ignore",
     "ripgrep"
   ],
-  "testlessPackages": ["grep"],
+  "testlessPackages": [
+    "grep"
+  ],
   "doctest": {
     "package": "globset"
   },
@@ -92,5 +94,26 @@
       "ripgrep>grep",
       "ripgrep>ignore"
     ]
-  }
+  },
+  "arms": {
+    "seedA": {
+      "measures": "seed",
+      "note": "builds and tests the full declared scope at A"
+    },
+    "coldB": {
+      "measures": "control",
+      "note": "affected policy at B, no prior build or task state"
+    },
+    "warmB": {
+      "measures": "transfer-potential",
+      "note": "affected policy at B after state from cache-paths.txt was placed before setup; shows what a mechanism could carry, not what a customer build gets"
+    },
+    "automaticB": {
+      "measures": "customer-behaviour",
+      "note": "the same B commands with nothing copied by any script; reuse is whatever the normal build tools do with the paths the platform persists. Never pooled with warmB"
+    }
+  },
+  "cachePathsUsedBy": [
+    "warmB"
+  ]
 }

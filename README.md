@@ -82,7 +82,7 @@ yourself, fork it (below).
 | `bench/` | Fingerprint, planning, collection and scoring scripts, and their tests |
 | `.github/workflows/benchmark.yml` | The benchmark, manual or scheduled |
 | `.github/workflows/archive.yml` | Saves the raw data of an earlier run, started by hand |
-| `workloads/incremental-<name>-v1/` | Private incremental-v1 fixtures (`incremental-ripgrep-v1`, `incremental-tanstack-v1`): `fixture.json` pins the upstream A and B commits, tree and lock ids, tools and scope; `setup.sh`, `select.sh`, `build-test.sh`, `verify.sh` and `graph-check.sh` take an arm (`seedA`, `coldB`, `warmB`). `bench/incremental.mjs` holds the logic, the step runner and the per-phase artifact recorder. Marked `internal-only`: never in the scheduled workload list. |
+| `workloads/incremental-<name>-v1/` | Private incremental-v1 fixtures (`incremental-ripgrep-v1`, `incremental-tanstack-v1`): `fixture.json` pins the upstream A and B commits, tree and lock ids, tools and scope; `setup.sh`, `select.sh`, `build-test.sh`, `verify.sh` and `graph-check.sh` take an arm (`seedA`, `coldB`, `warmB` = transfer potential, `automaticB` = customer behaviour). `bench/incremental.mjs` holds the logic, the step runner and the per-phase artifact recorder. Marked `internal-only`: never in the scheduled workload list. |
 | `.github/workflows/repush.yml` | One arm of the re-push scenario (warm path, paired), started by `bench/repush-slot.mjs` |
 
 ## Reproduce it by forking

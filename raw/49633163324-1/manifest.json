@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49633163324,
+  "attempt": 1,
+  "headSha": "86b91ab8475e32ab455a8fc8af9eba055a533901",
+  "jobs": [
+    {
+      "jobId": 152860018343,
+      "name": "run instabox-4vcpu rust-analyzer 1",
+      "route": "instabox-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

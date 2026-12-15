@@ -1,1 +1,1 @@
-rust-analyzer
+node-typescript

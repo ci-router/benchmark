@@ -1,6 +1,6 @@
 name: native canary
 
-# A push to the native-canary branch measures the Avrea and Archil native runners once per workload,
+# A push to the native-canary branch measures the Avrea native runner (Archil is held) once per workload,
 # cold, as the pushing user (their public-repository rules can refuse a bot-started run). It exists only
 # on that branch: no schedule, no dispatch, no pull_request trigger. The jobs run only when both the
 # actor and the triggering actor are goums.
@@ -51,45 +51,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-  run-archil:
-    if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/native-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' }}
-    name: run archil-hosted-4vcpu ${{ matrix.workload }} 1
-    runs-on: archil-ubuntu-24.04-4cpu
-    timeout-minutes: 15
-    permissions: {}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        workload: [node-typescript, rust-analyzer]
-    env:
-      WORKLOAD: ${{ matrix.workload }}
-      BENCH_CACHE_MODE: cold
-    steps:
-      - name: checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: fingerprint
-        run: bash bench/fingerprint.sh > fingerprint.json
-      - name: setup
-        run: bash "workloads/${WORKLOAD}/setup.sh"
-      - name: work
-        run: bash "workloads/${WORKLOAD}/work.sh"
-      - name: upload fingerprint
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: fingerprint-${{ github.run_attempt }}-archil-hosted-4vcpu-${{ matrix.workload }}-1
-          path: |
-            fingerprint.json
-          if-no-files-found: ignore
-          retention-days: 90
-
   collect:
     name: collect
-    needs: [run-avrea, run-archil]
-    if: ${{ always() && (needs.run-avrea.result != 'skipped' || needs.run-archil.result != 'skipped') && github.ref == 'refs/heads/native-canary' }}
+    needs: [run-avrea]
+    if: ${{ always() && needs.run-avrea.result != 'skipped' && github.ref == 'refs/heads/native-canary' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     timeout-minutes: 10
     permissions:

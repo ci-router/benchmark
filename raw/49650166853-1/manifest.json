@@ -1,0 +1,16 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49650166853,
+  "attempt": 1,
+  "headSha": "4b7f7c6f3b68dc12f2108f6675bef9e46139a616",
+  "jobs": [
+    {
+      "jobId": 152921111009,
+      "name": "run github-hosted-4vcpu node-typescript 1",
+      "route": "github-hosted-4vcpu",
+      "archived": true,
+      "bytes": 26148,
+      "sha256": "f085ff40b73bf06a44d09c525633831762133e0f412169b71c215da6ffae598d"
+    }
+  ]
+}

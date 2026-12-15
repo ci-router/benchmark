@@ -6,8 +6,8 @@ different runners, with the duration, cost and reliability of each one.
 ## Status
 
 **Bounded external collection.** The GitHub-hosted baseline is the default.
-The Depot 2-vCPU and 4-vCPU, Boat 4-vCPU (default), Instabox 4-vCPU, Namespace 4-vCPU, Celesto 4-vCPU and Blacksmith 4-vCPU routes are enabled only for explicit one-workload, one-repeat
-pilot dispatches. Other sizes, Ubicloud, Luxor, Archil and Avrea remain disabled. A prior successful
+The Depot 2-vCPU and 4-vCPU, Boat 4-vCPU (default), Instabox 4-vCPU, Namespace 4-vCPU, Celesto 4-vCPU, Blacksmith 4-vCPU and Avrea 4-vCPU routes are enabled only for explicit one-workload, one-repeat
+pilot dispatches. Other sizes, Ubicloud, Luxor and Archil remain disabled. A prior successful
 same-repository Depot run and the installed native App establish the pilot basis;
 the new job still exercises current repository/account admission.
 

@@ -190,6 +190,20 @@
         "backend": null
       },
       "note": "Blacksmith hosted runner (label blacksmith-4vcpu-ubuntu-2404: Ubuntu 24.04 x64, 4 vCPU, 16 GB, 80 GB; booted from GitHub's runner image; docs.blacksmith.sh/blacksmith-runners/overview, read 2026-11-18), through the blacksmith-sh App installation 183472736 on ci-router. Owner-authorized (Sylvain, 2026-11-18) public cold sample collection: one explicit workload and one repetition per dispatch, serial, no retry until success, at least five successes per workload. List price $0.008 per minute for Linux x64 4 vCPU (blacksmith.sh/pricing and docs.blacksmith.sh/blacksmith-runners/flex-scheduling, read 2026-11-18); the 3,000 free 2 vCPU minutes per month are ignored and every job is priced at list. Blacksmith publishes no rounding or minimum rule. Blacksmith may upgrade a runner to the next size at no cost when it has spare capacity, so read each job's fingerprint vcpus. Blacksmith redirects actions/cache to its own co-located cache; cold jobs never call it, and warm mode stays blocked because the backend is unrecorded. Not invoice-checked. Terms of Service (docs.blacksmith.sh/about/terms-of-service, effective 2026-07-20) have no benchmark, comparison or publication clause and no separate acceptable use policy is published; section 3 forbids reverse engineering or attempting to derive source code or trade secrets, security or vulnerability tests, and causing performance degradation; the owner decided publication regardless of terms. No hard billing cutoff is asserted; the 15-minute job timeout is not a billing cap."
+    },
+    {
+      "id": "devsky-hosted-4vcpu",
+      "provider": "devsky",
+      "runsOn": "devsky-small",
+      "vcpu": 4,
+      "memoryGb": 8,
+      "image": "debian-13",
+      "enabled": false,
+      "hostedRunner": true,
+      "cache": {
+        "backend": null
+      },
+      "note": "Devsky hosted runner (label devsky-small: Debian 13 x64, 4 vCPU, 8 GB, 30 GB disk; ephemeral single-use JIT runners from the Devsky GitHub App devsky-ci, one fresh microVM per job, (github.com/BaptisteFaisy/devsky ci-controller) and docs/ci-runners.md, read 2026-12-15). Disabled until the devsky-ci App is installed on the ci-router organization; then a bounded canary pilot (one explicit workload and one repetition per dispatch) should precede any collection, as with other routes. List price $0.0084/hour for small (devsky.cloud pricing, read 2026-12-15), billed in whole 30-minute blocks ($0.0042 per job of up to 30 minutes incl. provisioning); price jobs at list with the 30-minute block as billing increment and ignore the free tier. A single-label runs-on: devsky-small job was verified end-to-end on the pilot repository BaptisteFaisy/devsky-ci-test (runs 49538386321 and 49538645550, 2026-12-15): provision (JIT mint + VM claim + bootstrap) ~6 s on a warm VM, job success, VM stopped and disk reset after. Not invoice-checked yet; check the first paid pilot dispatch against the observed charge before recurring collection. Owner-authorized (Baptiste Faisy, Devsky, 2026-12-15) submission. No benchmark or publication prohibition is known in Devsky terms."
     }
   ]
 }

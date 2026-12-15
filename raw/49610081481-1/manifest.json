@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49610081481,
+  "attempt": 1,
+  "headSha": "8fa6279a000eab95e2ae08b5cbba62e5592579eb",
+  "jobs": [
+    {
+      "jobId": 152777097388,
+      "name": "run namespace-hosted-4vcpu rust-analyzer 1",
+      "route": "namespace-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

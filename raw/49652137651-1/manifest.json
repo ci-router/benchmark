@@ -1,0 +1,16 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49652137651,
+  "attempt": 1,
+  "headSha": "4b7f7c6f3b68dc12f2108f6675bef9e46139a616",
+  "jobs": [
+    {
+      "jobId": 152928116213,
+      "name": "run github-hosted-4vcpu rust-analyzer 1",
+      "route": "github-hosted-4vcpu",
+      "archived": true,
+      "bytes": 100455,
+      "sha256": "3c4581b397d9b27da9f75b0c3ea8b37bd9c5c659455ecce9d00fd598b405d878"
+    }
+  ]
+}

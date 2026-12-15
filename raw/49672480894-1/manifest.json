@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49672480894,
+  "attempt": 1,
+  "headSha": "b3b9c9f1629342ed5c577757559d29bd79ef5a34",
+  "jobs": [
+    {
+      "jobId": 153000346634,
+      "name": "run blacksmith-hosted-4vcpu rust-analyzer 1",
+      "route": "blacksmith-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

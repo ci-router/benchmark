@@ -190,6 +190,20 @@
         "backend": null
       },
       "note": "Blacksmith hosted runner (label blacksmith-4vcpu-ubuntu-2404: Ubuntu 24.04 x64, 4 vCPU, 16 GB, 80 GB; booted from GitHub's runner image; docs.blacksmith.sh/blacksmith-runners/overview, read 2026-11-18), through the blacksmith-sh App installation 183472736 on ci-router. Owner-authorized (Sylvain, 2026-11-18) public cold sample collection: one explicit workload and one repetition per dispatch, serial, no retry until success, at least five successes per workload. List price $0.008 per minute for Linux x64 4 vCPU (blacksmith.sh/pricing and docs.blacksmith.sh/blacksmith-runners/flex-scheduling, read 2026-11-18); the 3,000 free 2 vCPU minutes per month are ignored and every job is priced at list. Blacksmith publishes no rounding or minimum rule. Blacksmith may upgrade a runner to the next size at no cost when it has spare capacity, so read each job's fingerprint vcpus. Blacksmith redirects actions/cache to its own co-located cache; cold jobs never call it, and warm mode stays blocked because the backend is unrecorded. Not invoice-checked. Terms of Service (docs.blacksmith.sh/about/terms-of-service, effective 2026-07-20) have no benchmark, comparison or publication clause and no separate acceptable use policy is published; section 3 forbids reverse engineering or attempting to derive source code or trade secrets, security or vulnerability tests, and causing performance degradation; the owner decided publication regardless of terms. No hard billing cutoff is asserted; the 15-minute job timeout is not a billing cap."
+    },
+    {
+      "id": "avrea-hosted-4vcpu",
+      "provider": "avrea",
+      "runsOn": "avrea-ubuntu-24.04-4-vcpu",
+      "vcpu": 4,
+      "memoryGb": 16,
+      "image": "ubuntu-24.04",
+      "enabled": false,
+      "hostedRunner": true,
+      "cache": {
+        "backend": null
+      },
+      "note": "Avrea native CI runner (label avrea-ubuntu-24.04-4-vcpu: 4 vCPU, 16 GB, 155 GB disk, Ubuntu 24.04 x86_64 on Avrea's own runner image, based on GitHub's runner images plus Avrea tooling; docs.avrea.com/runners, read 2026-12-15), through the Avrea GitHub App. Disabled: no Avrea installation on the benchmark repository is proven yet and no spend is authorized. Enabling needs the owner's authorization, the App installation recorded here, and a dispatch from the installed organization's benchmark repository. List price $0.008 per minute for Linux x86 4 vCPU / 16 GB (avrea.com/pricing, read 2026-12-15); runners are billed per second with no minimum (the pricing page says per second, the runners docs say per minute with no minimum); the $12 monthly credit is ignored and every job is priced at list. Nothing is invoice-checked. Organizations with no payment method run with 64 vCPUs at once and 2 hours per job. Avrea runs on AMD EPYC bare metal at OVHcloud in Roubaix (vendor-reported; read each job's fingerprint for the CPU model). Cold jobs never call a cache and warm mode stays blocked because the cache backend is unrecorded (Avrea serves a colocated cache). Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Terms (avrea.com/terms, 27 April 2026) have no benchmark, comparison or publication clause; section 6.1.3 bars security testing and the customer may not resell the Service. The 15-minute job timeout is not a billing cap."
     }
   ]
 }

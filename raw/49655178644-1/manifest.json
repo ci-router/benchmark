@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49655178644,
+  "attempt": 1,
+  "headSha": "4b7f7c6f3b68dc12f2108f6675bef9e46139a616",
+  "jobs": [
+    {
+      "jobId": 152938963467,
+      "name": "run depot-ubuntu-4vcpu rust-analyzer 1",
+      "route": "depot-ubuntu-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

@@ -1,9 +1,8 @@
 name: native canary
 
-# A push to the native-canary branch measures the Avrea native runner (Archil is held) once per workload,
-# cold, as the pushing user (their public-repository rules can refuse a bot-started run). It exists only
-# on that branch: no schedule, no dispatch, no pull_request trigger. The jobs run only when both the
-# actor and the triggering actor are goums.
+# A push to the native-canary branch measures avrea-hosted-4vcpu once, cold, for the one workload named in
+# canary-workload.txt, as the pushing user. It exists only on that branch: no schedule, no dispatch, no
+# pull_request trigger. The job runs only when both the actor and the triggering actor are goums.
 on:
   push:
     branches:
@@ -16,19 +15,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  run-avrea:
+  plan:
     if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/native-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' }}
-    name: run avrea-hosted-4vcpu ${{ matrix.workload }} 1
+    name: plan
+    runs-on: ubicloud-standard-2-ubuntu-2404
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      workload: ${{ steps.pick.outputs.workload }}
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: pick
+        id: pick
+        run: |
+          w=$(tr -d '\n' < canary-workload.txt)
+          case "$w" in node-typescript|rust-analyzer) ;; *) echo "bad workload" >&2; exit 1 ;; esac
+          echo "workload=$w" >> "$GITHUB_OUTPUT"
+
+  run-avrea:
+    needs: plan
+    name: run avrea-hosted-4vcpu ${{ needs.plan.outputs.workload }} 1
     runs-on: avrea-ubuntu-24.04-4-vcpu
     timeout-minutes: 15
     permissions: {}
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        workload: [node-typescript, rust-analyzer]
     env:
-      WORKLOAD: ${{ matrix.workload }}
+      WORKLOAD: ${{ needs.plan.outputs.workload }}
       BENCH_CACHE_MODE: cold
     steps:
       - name: checkout
@@ -45,7 +59,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fingerprint-${{ github.run_attempt }}-avrea-hosted-4vcpu-${{ matrix.workload }}-1
+          name: fingerprint-${{ github.run_attempt }}-avrea-hosted-4vcpu-${{ needs.plan.outputs.workload }}-1
           path: |
             fingerprint.json
           if-no-files-found: ignore
@@ -53,8 +67,8 @@ jobs:
 
   collect:
     name: collect
-    needs: [run-avrea]
-    if: ${{ always() && needs.run-avrea.result != 'skipped' && github.ref == 'refs/heads/native-canary' }}
+    needs: [plan, run-avrea]
+    if: ${{ always() && needs.plan.result == 'success' && github.ref == 'refs/heads/native-canary' }}
     runs-on: ubicloud-standard-2-ubuntu-2404
     timeout-minutes: 10
     permissions:

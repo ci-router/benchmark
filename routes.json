@@ -190,6 +190,20 @@
         "backend": null
       },
       "note": "Blacksmith hosted runner (label blacksmith-4vcpu-ubuntu-2404: Ubuntu 24.04 x64, 4 vCPU, 16 GB, 80 GB; booted from GitHub's runner image; docs.blacksmith.sh/blacksmith-runners/overview, read 2026-11-18), through the blacksmith-sh App installation 183472736 on ci-router. Owner-authorized (Sylvain, 2026-11-18) public cold sample collection: one explicit workload and one repetition per dispatch, serial, no retry until success, at least five successes per workload. List price $0.008 per minute for Linux x64 4 vCPU (blacksmith.sh/pricing and docs.blacksmith.sh/blacksmith-runners/flex-scheduling, read 2026-11-18); the 3,000 free 2 vCPU minutes per month are ignored and every job is priced at list. Blacksmith publishes no rounding or minimum rule. Blacksmith may upgrade a runner to the next size at no cost when it has spare capacity, so read each job's fingerprint vcpus. Blacksmith redirects actions/cache to its own co-located cache; cold jobs never call it, and warm mode stays blocked because the backend is unrecorded. Not invoice-checked. Terms of Service (docs.blacksmith.sh/about/terms-of-service, effective 2026-07-20) have no benchmark, comparison or publication clause and no separate acceptable use policy is published; section 3 forbids reverse engineering or attempting to derive source code or trade secrets, security or vulnerability tests, and causing performance degradation; the owner decided publication regardless of terms. No hard billing cutoff is asserted; the 15-minute job timeout is not a billing cap."
+    },
+    {
+      "id": "archil-hosted-4vcpu",
+      "provider": "archil",
+      "runsOn": "archil-ubuntu-24.04-4cpu",
+      "vcpu": 4,
+      "memoryGb": 16,
+      "image": "ubuntu-24.04",
+      "enabled": false,
+      "hostedRunner": true,
+      "cache": {
+        "backend": null
+      },
+      "note": "Archil native CI runner (label archil-ubuntu-24.04-4cpu: 4 vCPU, 16 GiB, Ubuntu 24.04 x86_64 Firecracker microVM on AMD EPYC in aws-us-west-2, fresh VM per job, no nested virtualization; no preinstalled language toolchains beyond python3, gcc, docker, gh and awscli, so the workload setup actions install them; docs.archil.com/compute/ci-runners.md, Preview product, read 2026-12-15), through the Archil GitHub App. Disabled: no Archil installation on the benchmark repository is proven yet and no spend is authorized. Enabling needs the owner's authorization, the App installation id recorded here, and a dispatch from the installed organization's benchmark repository. List price $0.055 per vCPU-hour plus $0.02 per GiB-hour, which is $0.54 per hour ($0.009 per minute) for 4 vCPU and 16 GiB (docs.archil.com/compute/ci-runners.md, read 2026-12-15); billing rounding is not recorded and nothing is invoice-checked. Limits: 6 hour maximum job, 20 concurrent Linux jobs per size per organization. Cold jobs never call a cache and warm mode stays blocked because no cache backend is recorded. Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Read each job's fingerprint for the CPU model. Terms of service not reviewed for benchmark or publication clauses. The 15-minute job timeout is not a billing cap."
     }
   ]
 }

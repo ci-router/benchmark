@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49627549510,
+  "attempt": 1,
+  "headSha": "8fa6279a000eab95e2ae08b5cbba62e5592579eb",
+  "jobs": [
+    {
+      "jobId": 152839924716,
+      "name": "run blacksmith-hosted-4vcpu node-typescript 1",
+      "route": "blacksmith-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

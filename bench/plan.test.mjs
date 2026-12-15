@@ -152,23 +152,23 @@ test('the Namespace, Celesto and Blacksmith routes are their own 4 vCPU identiti
   }
 });
 
-test('unqualified hosted routes remain disabled, including the documented Luxor configuration', () => {
+test('unqualified hosted routes remain disabled, including the documented Luxor configuration; the Archil and Avrea 4-vCPU pilots are enabled', () => {
   const routeFile = JSON.parse(readFileSync(join(root, 'routes.json'), 'utf8')).routes;
   const routes = readRoutes(join(root, 'routes.json'));
-  assert.deepEqual(routes.filter((r) => r.enabled).map((r) => r.id), ['github-hosted-4vcpu', 'depot-ubuntu-2vcpu', 'depot-ubuntu-4vcpu', 'boat-4vcpu', 'instabox-4vcpu', 'namespace-hosted-4vcpu', 'celesto-hosted-4vcpu', 'blacksmith-hosted-4vcpu']);
+  assert.deepEqual(routes.filter((r) => r.enabled).map((r) => r.id), ['github-hosted-4vcpu', 'depot-ubuntu-2vcpu', 'depot-ubuntu-4vcpu', 'boat-4vcpu', 'instabox-4vcpu', 'namespace-hosted-4vcpu', 'celesto-hosted-4vcpu', 'blacksmith-hosted-4vcpu', 'archil-hosted-4vcpu', 'avrea-hosted-4vcpu']);
   const archil = routes.find((r) => r.id === 'archil-hosted-4vcpu');
   assert.equal(archil.provider, 'archil');
   assert.equal(archil.runsOn, 'archil-ubuntu-24.04-4cpu');
   assert.equal(archil.vcpu, 4);
   assert.equal(archil.memoryGb, 16);
-  assert.equal(archil.enabled, false);
+  assert.equal(archil.enabled, true);
   assert.doesNotMatch(routeFile.find((r) => r.id === 'archil-hosted-4vcpu').note, /\$\d/);
   const avrea = routes.find((r) => r.id === 'avrea-hosted-4vcpu');
   assert.equal(avrea.provider, 'avrea');
   assert.equal(avrea.runsOn, 'avrea-ubuntu-24.04-4-vcpu');
   assert.equal(avrea.vcpu, 4);
   assert.equal(avrea.memoryGb, 16);
-  assert.equal(avrea.enabled, false);
+  assert.equal(avrea.enabled, true);
   assert.doesNotMatch(routeFile.find((r) => r.id === 'avrea-hosted-4vcpu').note, /\$\d/);
   const luxor = routes.find((r) => r.id === 'luxor-hosted-4vcpu');
   assert.equal(luxor.runsOn, 'luxor-ubuntu-medium-4c-8g');

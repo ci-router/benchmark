@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49620607624,
+  "attempt": 1,
+  "headSha": "8fa6279a000eab95e2ae08b5cbba62e5592579eb",
+  "jobs": [
+    {
+      "jobId": 152815169696,
+      "name": "run namespace-hosted-4vcpu node-typescript 1",
+      "route": "namespace-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+name: syl855 boat block
+
+# SYL-855 native-vs-via follow-up. A goums push whose commit subject starts with
+# "syl855 <workload> " runs exactly one measured workload on native Boat CI, cold, from the
+# frozen suite 0.2.0 tree (8aca953) that the routed arms use. No collect or publish step: rows stay private.
+on:
+  push:
+    branches:
+      - boat-canary
+
+permissions: {}
+
+env:
+  SUITE_SHA: 8aca953f40e3619a84efecc4578113ac1f1b86b4
+
+concurrency:
+  group: syl855-boat
+  cancel-in-progress: false
+
+jobs:
+  node-typescript:
+    if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/boat-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' && startsWith(github.event.head_commit.message, 'syl855 node-typescript ') }}
+    name: syl855 boat-4vcpu node-typescript
+    runs-on: boat
+    timeout-minutes: 20
+    permissions: {}
+    env:
+      WORKLOAD: node-typescript
+      BENCH_CACHE_MODE: cold
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SUITE_SHA }}
+          persist-credentials: false
+      - name: fingerprint
+        run: bash bench/fingerprint.sh > fingerprint.json
+      - name: setup
+        run: bash "workloads/${WORKLOAD}/setup.sh"
+      - name: work
+        run: bash "workloads/${WORKLOAD}/work.sh"
+      - name: upload fingerprint
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fingerprint-syl855-boat-${{ env.WORKLOAD }}
+          path: fingerprint.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  rust-analyzer:
+    if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/boat-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' && startsWith(github.event.head_commit.message, 'syl855 rust-analyzer ') }}
+    name: syl855 boat-4vcpu rust-analyzer
+    runs-on: boat
+    timeout-minutes: 20
+    permissions: {}
+    env:
+      WORKLOAD: rust-analyzer
+      BENCH_CACHE_MODE: cold
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SUITE_SHA }}
+          persist-credentials: false
+      - name: fingerprint
+        run: bash bench/fingerprint.sh > fingerprint.json
+      - name: setup
+        run: bash "workloads/${WORKLOAD}/setup.sh"
+      - name: work
+        run: bash "workloads/${WORKLOAD}/work.sh"
+      - name: upload fingerprint
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fingerprint-syl855-boat-${{ env.WORKLOAD }}
+          path: fingerprint.json
+          if-no-files-found: ignore
+          retention-days: 30

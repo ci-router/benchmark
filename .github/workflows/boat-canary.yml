@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   run:
-    if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/boat-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' }}
+    if: ${{ github.repository == 'ci-router/benchmark' && github.ref == 'refs/heads/boat-canary' && github.run_attempt == 1 && github.actor == 'goums' && github.triggering_actor == 'goums' && !startsWith(github.event.head_commit.message, 'syl855 ') }}
     name: run boat-4vcpu ${{ matrix.workload }} 1
     runs-on: boat
     timeout-minutes: 15

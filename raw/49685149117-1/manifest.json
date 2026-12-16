@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 49685149117,
+  "attempt": 1,
+  "headSha": "e409b0098e0e9ad8f4f2dce5293f2265c2ac417c",
+  "jobs": [
+    {
+      "jobId": 153044720662,
+      "name": "run celesto-hosted-4vcpu rust-analyzer 1",
+      "route": "celesto-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

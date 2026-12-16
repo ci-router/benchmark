@@ -40,8 +40,8 @@ test('every action is pinned to a commit sha with its version in a comment', () 
   for (const l of uses) assert.match(l, /uses: [A-Za-z0-9._/-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l);
 });
 
-test('only a main run on its first attempt does paid work, and never on an Avrea label (SYL-858)', () => {
-  assert.match(wf, /if: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1 && !contains\(toJSON\(fromJSON\(inputs\.runsOn\)\), 'avrea'\) \}\}/);
+test('only a main run on its first attempt does paid work, and never on an Avrea or Groundbox label (SYL-858, SYL-524)', () => {
+  assert.match(wf, /if: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1 && !contains\(toJSON\(fromJSON\(inputs\.runsOn\)\), 'avrea'\) && !contains\(toJSON\(fromJSON\(inputs\.runsOn\)\), 'groundbox'\) \}\}/);
 });
 
 test('inputs reach shell steps only through env, never inline in a run block', () => {

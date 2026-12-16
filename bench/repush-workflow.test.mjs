@@ -41,7 +41,7 @@ test('every action is pinned to a commit sha with its version in a comment', () 
 });
 
 test('only a main run on its first attempt does paid work, and never on an Avrea label (SYL-858)', () => {
-  assert.match(wf, /if: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1 && !contains\(inputs\.runsOn, 'avrea'\) \}\}/);
+  assert.match(wf, /if: \$\{\{ github\.ref == 'refs\/heads\/main' && github\.run_attempt == 1 && !contains\(toJSON\(fromJSON\(inputs\.runsOn\)\), 'avrea'\) \}\}/);
 });
 
 test('inputs reach shell steps only through env, never inline in a run block', () => {

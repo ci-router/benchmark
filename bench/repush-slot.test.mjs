@@ -123,6 +123,7 @@ test('parseCohortConfig and planSlot refuse bad configurations', () => {
   bad((c) => { c.offerings[0].runsOn = 'ubuntu 24.04; rm -rf /'; }, /runsOn/);
   bad((c) => { c.offerings[0].route = 'unknown-route'; }, /not in routes\.json/, 'unknown-route');
   bad((c) => { c.offerings[0].route = 'boat-2vcpu'; }, /not enabled/, 'boat-2vcpu');
+  bad((c) => { c.offerings[1].arms[1].runsOn = 'avrea-ubuntu-24.04-4-vcpu'; }, /Avrea is disabled/, 'namespace-hosted-4vcpu');
   bad(() => {}, /no offering/, 'nope');
 });
 

@@ -162,6 +162,7 @@ function inputsOf(config, offering, slotId, editId, phase, arm) {
 export function planSlot(config, { offering: routeId, slotIndex, slotId, editId, routes, now = new Date() }) {
   const offering = config.offerings.find((o) => o.route === routeId);
   if (!offering) fail(`no offering ${JSON.stringify(String(routeId).slice(0, 63))} in the cohort config`);
+  if ([offering.runsOn, ...offering.arms.map((a) => a.runsOn)].some((l) => /avrea/i.test(JSON.stringify(l ?? '')))) fail(`${offering.route}: Avrea is disabled, no slot runs on it`);
   if (!offering.routed) {
     const listed = routes.find((r) => r.id === offering.route);
     if (!listed) fail(`route ${offering.route} is not in routes.json (mark the offering routed for a router route)`);

@@ -336,3 +336,8 @@ test('the Depot 4 vCPU route records no cache backend, so its cold rows carry th
   assert.equal(route.cacheBackend, null);
   assert.throws(() => assertCacheMode([route], 'warm'), /no recorded cache backend/);
 });
+
+test('the manual re-push workflow never starts a job on an Avrea runner label (SYL-858)', () => {
+  const workflow = readFileSync(join(root, '.github/workflows/repush.yml'), 'utf8');
+  assert.match(workflow, /!contains\(inputs\.runsOn, 'avrea'\)/);
+});

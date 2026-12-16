@@ -218,6 +218,20 @@
         "backend": null
       },
       "note": "Avrea native CI runner (label avrea-ubuntu-24.04-4-vcpu: 4 vCPU, 16 GB, 155 GB disk, Ubuntu 24.04 x86_64 on Avrea's own runner image, based on GitHub's runner images plus Avrea tooling; docs.avrea.com/runners, read 2026-12-15), through the Avrea GitHub App. Enabled for explicit pilot dispatches on 2026-12-15 after the owner installed the Avrea GitHub App on the ci-router organization (a goums-started push run on this repository was picked up in 6 seconds by runner group `avrea gaa-01a27ab8239071269d14987da78f95ec`; the installation id itself is not visible through the integration token). The list price is on the linked page (avrea.com/pricing, read 2026-12-15); no rate is recorded here, nothing is invoice-checked, and whether a sandbox or runner rounds up is not stated. Organizations with no payment method run with 64 vCPUs at once and 2 hours per job. Avrea runs on AMD EPYC bare metal at OVHcloud in Roubaix (vendor-reported; read each job's fingerprint for the CPU model). Cold jobs never call a cache and warm mode stays blocked because the cache backend is unrecorded (Avrea serves a colocated cache). Disabled again on 2026-12-16 (SYL-858): resale of the Service is not agreed with Avrea, so no new run is dispatched; the published rows stay as history. Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Terms (avrea.com/terms, 27 April 2026) have no benchmark, comparison or publication clause; section 6.1.3 bars security testing and the customer may not resell the Service. The 15-minute job timeout is not a billing cap."
+    },
+    {
+      "id": "groundbox-hosted-4vcpu",
+      "provider": "groundbox",
+      "runsOn": "groundbox-4vcpu",
+      "vcpu": 4,
+      "memoryGb": 16,
+      "image": "ubuntu-24.04",
+      "enabled": false,
+      "hostedRunner": true,
+      "cache": {
+        "backend": null
+      },
+      "note": "Groundbox native CI runner (label groundbox-4vcpu: Linux x64, Ubuntu 24.04, 4 vCPU; sibling labels groundbox-2vcpu, groundbox-8vcpu and groundbox-16vcpu; a -ubuntu-2404 suffix pins the release; fresh Firecracker VM per job; groundbox.dev), through the Groundbox for Organizations or Groundbox for Repositories GitHub App, which the repository owner must install. Disabled: no Groundbox installation on the benchmark repository is proven yet and no spend is authorized. Enabling needs the owner's authorization, the App installation id recorded here, the organization's Default runner group admitting public repositories (Groundbox registers its runners in the Default group, groundbox.dev/docs/ci/held#public-repos; the group is organization-shared and changing it needs separate approval), and a dispatch from the installed organization's benchmark repository. No rate is recorded here, memoryGb 16 is the schema placeholder shared by the 4 vCPU routes, not a Groundbox claim, and nothing is invoice-checked. Cold jobs never call a cache and warm mode stays blocked because no cache backend is recorded. Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Terms of service not reviewed for benchmark or publication clauses. The 15-minute job timeout is not a billing cap."
     }
   ]
 }

@@ -14,6 +14,7 @@ const routes = [
   { id: 'github-hosted-4vcpu', enabled: true, runsOn: 'ubuntu-24.04' },
   { id: 'namespace-hosted-4vcpu', enabled: true, runsOn: 'nscloud-ubuntu-24.04-amd64-4x16' },
   { id: 'boat-2vcpu', enabled: false, runsOn: 'boat-small' },
+  { id: 'groundbox-hosted-4vcpu', enabled: false, runsOn: 'groundbox-4vcpu' },
 ];
 
 const config = () => ({
@@ -124,6 +125,8 @@ test('parseCohortConfig and planSlot refuse bad configurations', () => {
   bad((c) => { c.offerings[0].route = 'unknown-route'; }, /not in routes\.json/, 'unknown-route');
   bad((c) => { c.offerings[0].route = 'boat-2vcpu'; }, /not enabled/, 'boat-2vcpu');
   bad((c) => { c.offerings[1].arms[1].runsOn = 'avrea-ubuntu-24.04-4-vcpu'; }, /Avrea is disabled/, 'namespace-hosted-4vcpu');
+  bad((c) => { c.offerings[1].arms[1].runsOn = 'groundbox-4vcpu'; }, /Groundbox is disabled/, 'namespace-hosted-4vcpu');
+  bad((c) => { c.offerings[0].route = 'groundbox-hosted-4vcpu'; c.offerings[0].routed = true; c.offerings[0].runsOn = 'ubuntu-24.04'; }, /not enabled/, 'groundbox-hosted-4vcpu');
   bad(() => {}, /no offering/, 'nope');
 });
 

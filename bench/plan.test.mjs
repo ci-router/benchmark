@@ -163,6 +163,12 @@ test('unqualified hosted routes remain disabled, including the documented Luxor 
   assert.equal(archil.memoryGb, 16);
   assert.equal(archil.enabled, true);
   assert.doesNotMatch(routeFile.find((r) => r.id === 'archil-hosted-4vcpu').note, /\$\d/);
+  const groundbox = routes.find((r) => r.id === 'groundbox-hosted-4vcpu');
+  assert.equal(groundbox.provider, 'groundbox');
+  assert.equal(groundbox.runsOn, 'groundbox-4vcpu');
+  assert.equal(groundbox.vcpu, 4);
+  assert.equal(groundbox.enabled, false);
+  assert.doesNotMatch(routeFile.find((r) => r.id === 'groundbox-hosted-4vcpu').note, /\$\d/);
   const avrea = routes.find((r) => r.id === 'avrea-hosted-4vcpu');
   assert.equal(avrea.provider, 'avrea');
   assert.equal(avrea.runsOn, 'avrea-ubuntu-24.04-4-vcpu');

@@ -165,6 +165,8 @@ export function planSlot(config, { offering: routeId, slotIndex, slotId, editId,
   const labels = [offering.runsOn, ...offering.arms.map((a) => a.runsOn)].map((l) => JSON.stringify(l ?? ''));
   if (labels.some((l) => /avrea/i.test(l))) fail(`${offering.route}: Avrea is disabled, no slot runs on it`);
   if (labels.some((l) => /groundbox/i.test(l))) fail(`${offering.route}: Groundbox is disabled, no slot runs on it`);
+  const disabledListed = routes.find((r) => r.id === offering.route);
+  if (disabledListed && !disabledListed.enabled) fail(`route ${offering.route} is not enabled in routes.json`);
   if (!offering.routed) {
     const listed = routes.find((r) => r.id === offering.route);
     if (!listed) fail(`route ${offering.route} is not in routes.json (mark the offering routed for a router route)`);

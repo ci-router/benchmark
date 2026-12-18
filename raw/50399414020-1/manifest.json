@@ -1,0 +1,24 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 50399414020,
+  "attempt": 1,
+  "headSha": "602cfd781591d52ac2070b433a6e4a22a63b4750",
+  "jobs": [
+    {
+      "jobId": 155497928375,
+      "name": "run github-hosted-4vcpu node-typescript 1",
+      "route": "github-hosted-4vcpu",
+      "archived": true,
+      "bytes": 26157,
+      "sha256": "cbf11e96007aaf3f377e9ada40f669ee697f13727a6e39997f530918e0fb5f24"
+    },
+    {
+      "jobId": 155497928482,
+      "name": "run github-hosted-4vcpu rust-analyzer 1",
+      "route": "github-hosted-4vcpu",
+      "archived": true,
+      "bytes": 100457,
+      "sha256": "2831603c15c9f083075565f00662a2cbf255b544a6066017ad671d83aec89933"
+    }
+  ]
+}

@@ -49,15 +49,18 @@ provider to participate in the other.
 
 Keep program identity in future route/result contracts and separate statistical
 aggregation, ranking and ingestion. Before collecting internal samples alongside
-external ones, implement that separation in the collector and scorer. Today's
-schema and scorer contain external samples only; this document does not claim
-that mixed-program collection is already supported.
+external ones, implement that separation in the collector and scorer. The
+schema and scorer in this repository handle external samples only. Internal
+samples are collected and scored outside it, with the same workloads and suite
+version, and are never combined with external samples in one median.
 
 ## Principles
 
 1. **Run in public.** The jobs run in this repository's GitHub Actions, so logs,
-   timings and workflow files are visible. A result without a public run link is
-   not published.
+   timings and workflow files are visible. An external result without a public run
+   link is not published. A via-CI-Router result is the one exception: it comes
+   from a private repository and carries a redacted run reference and the dated
+   public list price instead of a run link.
 2. **Reproducible.** Workloads are public projects pinned to exact commits.
    Anyone can fork the repository and run it on their own account.
 3. **We rank ourselves too, and say so.** ci-router sells a route that this

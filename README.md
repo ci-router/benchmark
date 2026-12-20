@@ -11,8 +11,26 @@ pilot dispatches. Other sizes, Ubicloud, Luxor, Groundbox and Avrea (disabled 20
 same-repository Depot run and the installed native App establish the pilot basis;
 the new job still exercises current repository/account admission.
 
-**No comparison published yet.** There are no results on this page and none
-should be read into the numbers in a single run. Nothing is ranked.
+**What is published.** [ci-router.com/benchmarks](https://ci-router.com/benchmarks) ranks runners
+by median full job time and cost per job for the TypeScript and Rust workloads of suite 0.2.0
+(successful cold runs on 4 vCPU Linux machines). The site reads the `results` branch of this
+repository at its head and applies the publication rules in code. Each ranked row has one of two
+sources, shown on the page as "External" or "Via CI Router":
+
+- **External rows** come from the runners' own hosted products and are the ones this repository's
+  workflow collects. Every one links to a public GitHub Actions run, and the scoring code in
+  `bench/` reproduces them.
+- **Via CI Router rows** come from the internal program: jobs placed through CI Router on an explicit
+  route and size, run in a private repository. They are not collected by this repository's workflow
+  or scored by `bench/`; the site scores them with the same workloads, suite version, medians and
+  list-price rule. Each row has no public run link and carries a redacted run reference instead
+  (`runUrl: null`, `visibility: private`, `evidence: redacted-run`), and the price is the dated
+  public list price times the measured run time, never a negotiated cost.
+
+The two sources are listed together on the page, but each row's median uses only that route's
+own samples; samples of the two sources are never combined into one median (see below). Collection through this repository's own workflow stays bounded: the
+GitHub-hosted baseline is the default, and a paid external route runs only for an explicit
+one-workload, one-repeat pilot dispatch.
 
 ## External and internal benchmarks
 
@@ -56,15 +74,16 @@ a routing layer that places GitHub Actions jobs on different compute providers.
 ci-router sells one of the routes this benchmark will rank, so we have a reason
 to want it to look good. Our answers to that:
 
-- Every result links to a public GitHub Actions run, so the logs and timings can
-  be read by anyone. A result without a public run link is not published.
+- Every external result links to a public GitHub Actions run, so the logs and timings can
+  be read by anyone. A via-CI-Router result has no public run link; it carries the redacted
+  run reference described under Status.
 - The workloads, pinned commits, scoring code and raw rows are all in this
   repository.
 - Benchmark jobs get no special treatment from the router.
 - You do not have to trust us: you can run the whole thing yourself (below).
 
-The one planned exception to "every result has a public run" is the private
-2-vCPU reference run, described in [METHODOLOGY.md](METHODOLOGY.md).
+The private 2-vCPU reference run is a further exception to "every result has a public run";
+it is described in [METHODOLOGY.md](METHODOLOGY.md).
 
 This repository does not accept outside pull requests. To run the benchmark
 yourself, fork it (below).

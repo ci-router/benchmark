@@ -232,6 +232,20 @@
         "backend": null
       },
       "note": "Groundbox native CI runner (label groundbox-4vcpu: Linux x64, Ubuntu 24.04, 4 vCPU; sibling labels groundbox-2vcpu, groundbox-8vcpu and groundbox-16vcpu; a -ubuntu-2404 suffix pins the release; fresh Firecracker VM per job; groundbox.dev), through the Groundbox for Organizations or Groundbox for Repositories GitHub App, which the repository owner must install. Disabled: no Groundbox installation on the benchmark repository is proven yet and no spend is authorized. Enabling needs the owner's authorization, the App installation id recorded here, the organization's Default runner group admitting public repositories (Groundbox registers its runners in the Default group, groundbox.dev/docs/ci/held#public-repos; the group is organization-shared and changing it needs separate approval), and a dispatch from the installed organization's benchmark repository. No rate is recorded here, memoryGb 16 is the schema placeholder shared by the 4 vCPU routes, not a Groundbox claim, and nothing is invoice-checked. Cold jobs never call a cache and warm mode stays blocked because no cache backend is recorded. Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Terms of service not reviewed for benchmark or publication clauses. The 15-minute job timeout is not a billing cap."
+    },
+    {
+      "id": "jog-hosted-4vcpu",
+      "provider": "jog",
+      "runsOn": "jog-4vcpu",
+      "vcpu": 4,
+      "memoryGb": 16,
+      "image": "ubuntu-24.04",
+      "enabled": true,
+      "hostedRunner": true,
+      "cache": {
+        "backend": null
+      },
+      "note": "Jog native CI runner (label jog-4vcpu: 4 vCPU, 16 GB, Ubuntu 24.04 x86_64 with GitHub's ubuntu-24.04 runner software, fresh machine per job; sibling labels jog, jog-8vcpu, jog-16vcpu, jog-32vcpu and jog-max-*; usejog.com/docs/runners, read 2026-12-22), through the Jog CI GitHub App (ci-router organization installation 195807614, repository selection 'selected'). Enabled for explicit pilot dispatches on 2026-12-22 after the owner installed the App and asked for Jog to be qualified; this enablement does not prove that the App was granted this repository, the organization's runner group admits public repositories (Jog needs 'Allow public repositories' ticked on it) or the organization is off Jog's waitlist with credit loaded, so the first dispatch is the proof and a job that stays queued or fails with JOG-101/JOG-102 is not a measurement. Jog accepts workflow_dispatch from a user with write access in public repositories. The list price is on the linked page (usejog.com/pricing.md, read 2026-12-22); no rate is recorded here and nothing is invoice-checked. Terms of service (usejog.com/legal, updated 2026-12-15) have no benchmark, comparison or publication clause; they bar resale of Jog. Jog caches package downloads and checkouts automatically with no workflow setup (usejog.com/docs/cache), and an owner can turn each automatic cache off on the account's Cache page: that setting is not recorded here, so a cold job's first downloads may be served from Jog's cache and cold rows are not comparable to a cache-free cold row until it is recorded. No cache backend is recorded, cold jobs never call actions/cache from this suite and warm mode stays blocked. Once enabled: one explicit workload and one repetition per dispatch, serial, no retry until success. Read each job's fingerprint for the CPU model. The 15-minute job timeout is not a billing cap."
     }
   ]
 }

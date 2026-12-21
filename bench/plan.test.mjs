@@ -152,10 +152,10 @@ test('the Namespace, Celesto and Blacksmith routes are their own 4 vCPU identiti
   }
 });
 
-test('unqualified hosted routes remain disabled, including the documented Luxor configuration; the Archil 4-vCPU pilot is enabled and Avrea is disabled again (SYL-858)', () => {
+test('unqualified hosted routes remain disabled, including the documented Luxor configuration; the Archil and Jog 4-vCPU pilots are enabled and Avrea is disabled again (SYL-858)', () => {
   const routeFile = JSON.parse(readFileSync(join(root, 'routes.json'), 'utf8')).routes;
   const routes = readRoutes(join(root, 'routes.json'));
-  assert.deepEqual(routes.filter((r) => r.enabled).map((r) => r.id), ['github-hosted-4vcpu', 'depot-ubuntu-2vcpu', 'depot-ubuntu-4vcpu', 'boat-4vcpu', 'instabox-4vcpu', 'namespace-hosted-4vcpu', 'celesto-hosted-4vcpu', 'blacksmith-hosted-4vcpu', 'archil-hosted-4vcpu']);
+  assert.deepEqual(routes.filter((r) => r.enabled).map((r) => r.id), ['github-hosted-4vcpu', 'depot-ubuntu-2vcpu', 'depot-ubuntu-4vcpu', 'boat-4vcpu', 'instabox-4vcpu', 'namespace-hosted-4vcpu', 'celesto-hosted-4vcpu', 'blacksmith-hosted-4vcpu', 'archil-hosted-4vcpu', 'jog-hosted-4vcpu']);
   const archil = routes.find((r) => r.id === 'archil-hosted-4vcpu');
   assert.equal(archil.provider, 'archil');
   assert.equal(archil.runsOn, 'archil-ubuntu-24.04-4cpu');
@@ -163,6 +163,18 @@ test('unqualified hosted routes remain disabled, including the documented Luxor 
   assert.equal(archil.memoryGb, 16);
   assert.equal(archil.enabled, true);
   assert.doesNotMatch(routeFile.find((r) => r.id === 'archil-hosted-4vcpu').note, /\$\d/);
+  const jog = routes.find((r) => r.id === 'jog-hosted-4vcpu');
+  assert.equal(jog.provider, 'jog');
+  assert.equal(jog.runsOn, 'jog-4vcpu');
+  assert.equal(jog.vcpu, 4);
+  assert.equal(jog.memoryGb, 16);
+  assert.equal(jog.enabled, true);
+  assert.equal(jog.cacheBackend, null);
+  assert.throws(() => assertCacheMode([jog], 'warm'), /no recorded cache backend/);
+  const paidJog = selectRoutes(routes, 'jog-hosted-4vcpu');
+  assert.throws(() => selectWorkloads(paidJog, ['node-typescript', 'rust-analyzer'], 'all', 1), /explicit workload/);
+  assert.throws(() => selectWorkloads(paidJog, ['node-typescript', 'rust-analyzer'], 'node-typescript', 2), /one repetition/);
+  assert.doesNotMatch(routeFile.find((r) => r.id === 'jog-hosted-4vcpu').note, /\$\d/);
   const groundbox = routes.find((r) => r.id === 'groundbox-hosted-4vcpu');
   assert.equal(groundbox.provider, 'groundbox');
   assert.equal(groundbox.runsOn, 'groundbox-4vcpu');

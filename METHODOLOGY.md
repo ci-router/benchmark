@@ -279,10 +279,14 @@ Speed uses the successful-sample median of full job time. Cost retains its separ
 started-to-completed billing window; queue time is not added to the cost estimate.
 Never add a separately recorded router boot duration to full job time.
 
-Some historical benchmark jobs waited behind another matrix job (`max-parallel: 1`),
-while later paid samples selected one workload per dispatch. That observed wait is
-included without subtraction or outlier removal and cannot be attributed to the provider.
-Identical clock boundaries do not make the historical scheduling conditions equivalent.
+Some benchmark jobs wait behind another job of the same run (`max-parallel: 1`),
+while others are dispatched one workload at a time. That wait is the harness's, not the
+provider's. The published website comparison has left it out since 2026-12-22
+(`github-job-full-v3`): in a run whose jobs never overlapped, a job that was created
+before another one finished and started after it is timed from that completion instead
+of its own creation. Every other wait to start stays in. The rows on the `results`
+branch are unchanged, and the standalone scorer (`bench/score.mjs`) still computes
+`github-job-full-v2`, which includes that wait.
 Medians describe published successes, not reliability or time to eventual success. Routed
 publication separately requires successful settlement and cleanup; its published rows
 are not all dispatch attempts.

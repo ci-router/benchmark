@@ -6,9 +6,7 @@
   ],
   "workloads": [
     "node-typescript",
-    "rust-analyzer",
-    "docker",
-    "python"
+    "rust-analyzer"
   ],
   "repeats": 1,
   "dailyBudgetUsd": 0,

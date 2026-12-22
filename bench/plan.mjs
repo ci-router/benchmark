@@ -158,6 +158,14 @@ export function listWorkloads(dir) {
     .sort();
 }
 
+/** A workload with a `cold-only` file has no warm arm: a warm dispatch of it is refused. */
+export function assertWarmWorkloads(dir, workloads, mode) {
+  if (mode === 'cold') return;
+  for (const id of workloads) {
+    if (existsSync(join(dir, id, 'cold-only'))) throw new Error(`workload ${id} is cold only`);
+  }
+}
+
 /** Default to the free baseline. Every other route must be selected explicitly. */
 export function selectRoutes(routes, only) {
   if (only === undefined || only === '') only = FREE_BASELINE_ROUTE;
@@ -239,6 +247,7 @@ function main() {
     mode = parseCacheMode(process.env.CACHE_MODE ?? '');
   }
   assertCacheMode(selected, mode, scheduled);
+  assertWarmWorkloads(join(root, 'workloads'), workloads, mode);
   const matrix = buildMatrix(selected, workloads, repeats, mode);
   if (matrix.include.length === 0) throw new Error('the matrix is empty: no enabled route or no workload');
   const prime = buildPrimeMatrix(selected, workloads, mode);

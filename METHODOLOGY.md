@@ -240,13 +240,23 @@ leaderboard shows them as separate entries.
 | `node-typescript`: build and tests | single-thread speed, disk, npm I/O | TypeScript v7.0.2, commit `1e4744d68260a7cb91b62b12edc3f6a2187faaf1`, Node 22.23.4 | 1 |
 | Go build and tests | parallel compile and test | to be chosen | later |
 | Browser tests | memory, browser dependencies, image contents | to be chosen | later |
-| Docker image build | Docker availability, disk I/O | to be chosen | later |
+| `docker`: pull, build and run | registry network, disk I/O, Docker itself | images `node:22`, `python:3.12-slim`, `ubuntu:24.04` and `postgres:17`, each by digest (`suite.json`) | 1 |
+| `python`: install and compute | package download and unpacking, a short compute | CPython 3.12.16 (python-build-standalone, checked against a SHA-256), packages pinned in `workloads/python/requirements.txt` | 1 |
 
 - **rust-analyzer:** `cargo build --release --locked --offline --bin rust-analyzer`
   after `cargo fetch --locked` in setup. It is pure Rust, needs only a C linker,
   and compiles for minutes rather than seconds, so the 1-second step timings are
   a small share of the measured time. Rust 1.98.0 is the `rust-version` the
   pinned tag declares, pinned to that exact release.
+- **docker:** setup checks the runner's Docker (it is never installed here) and
+  starts Postgres. Work pulls `node:22` and `python:3.12-slim`, builds an Ubuntu
+  image (`apt-get install curl git build-essential`; the apt packages are not
+  pinned) and a Python image (pinned pip packages), runs one and queries Postgres
+  from a container. Images come from Docker Hub or the runner's mirror of it, so a
+  pull refused by a registry rate limit is a failed sample. A runner without Docker
+  fails the workload. Cold only.
+- **python:** setup downloads the pinned CPython. Work runs `pip install` of the
+  pinned packages with an empty pip cache, imports them and runs one SVD. Cold only.
 - **TypeScript:** the tag `v7.0.2` points to a commit whose tree is the
   JavaScript code base (its `package.json` says version 6.0.0), so it is a Node
   project. Setup runs `npm ci`. Work runs `hereby local` (build the compiler) and
@@ -318,6 +328,8 @@ unstable flag use the selected timing method across the whole cell, not a select
 The suite version is in `suite.json`, and every row records the version it was
 run under. Results are scored per version and never mixed.
 
+- `docker` and `python` were added to 0.2.0 without a new version: no pin, toolchain or
+  script of the two earlier workloads changed, so their rows stay comparable.
 - **0.2.0** replaces the `rust-ripgrep` workload (a build of 18 to 29 seconds,
   too short to measure with 1-second step timings) with `rust-analyzer`.
 - **0.1.0** rows under `results/0.1.0` keep their meaning: they were run with
@@ -760,8 +772,8 @@ Manual dispatch remains available.
 
 `schedule.json` is an explicit external-program enrollment: `program` is
 `external`, `suite` is `0.2.0`, the routes are exactly the public
-`github-hosted-4vcpu` baseline, the workloads are exactly `node-typescript` and
-`rust-analyzer`, and there is exactly one repeat. The schedule assumes the
+`github-hosted-4vcpu` baseline, the workloads are exactly `node-typescript`,
+`rust-analyzer`, `docker` and `python`, and there is exactly one repeat. The schedule assumes the
 public repository's standard GitHub-hosted runner has no execution charge
 (`$0/day`). Adding or enabling an unrelated route does not enroll it or stop
 baseline planning. Changes to the workload set or the enrolled baseline's runner

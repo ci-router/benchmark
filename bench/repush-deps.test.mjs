@@ -22,8 +22,8 @@ test('node-deps is a re-push workload: listed next to node-typescript, and nowhe
   // not scored: absent from the suite, the schedule and every list the benchmark workflow builds
   assert.ok(!('node-deps' in JSON.parse(readFileSync(join(root, 'suite.json'), 'utf8')).workloads));
   assert.ok(!readFileSync(join(root, 'schedule.json'), 'utf8').includes('node-deps'));
-  assert.deepEqual(listWorkloads(join(root, 'workloads')), ['node-typescript', 'rust-analyzer']);
-  assert.deepEqual([...readWorkloadIds(join(root, 'workloads'))].sort(), ['node-typescript', 'rust-analyzer']);
+  assert.deepEqual(listWorkloads(join(root, 'workloads')), ['docker', 'node-typescript', 'python', 'rust-analyzer']);
+  assert.deepEqual([...readWorkloadIds(join(root, 'workloads'))].sort(), ['docker', 'node-typescript', 'python', 'rust-analyzer']);
   assert.ok(existsSync(join(dir('node-deps'), 'repush-only')));
   assert.doesNotMatch(readFileSync(join(root, '.github', 'workflows', 'benchmark.yml'), 'utf8'), /node-deps/);
 });

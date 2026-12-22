@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,9 @@ import {
   buildPrimeMatrix,
   parseCacheMode,
   buildMatrix,
+  assertWarmWorkloads,
+  schedulable,
+  warmCapable,
   listWorkloads,
   parseRepeats,
   readRoutes,
@@ -293,7 +296,7 @@ test('the committed schedule validates against the committed routes, workloads a
   assertScheduledSuite(config, suite.suite);
   const selected = scheduledRoutes(routes, config);
   assert.deepEqual(selected, [baseline]);
-  const workloads = scheduledWorkloads(available, config);
+  const workloads = scheduledWorkloads(schedulable(join(root, 'workloads'), available), config);
   assert.deepEqual(workloads, ['node-typescript', 'rust-analyzer']);
   assert.equal(assertScheduledFreeBaseline(selected, workloads, config), 0);
   const matrix = buildMatrix(selected, workloads, config.repeats);
@@ -307,7 +310,7 @@ test('default manual dispatch stays on the free baseline and does not enroll Dep
   const selected = selectRoutes(routes, '');
   const workloads = selectWorkloads(selected, available, 'all', 1);
   const matrix = buildMatrix(selected, workloads, 1);
-  assert.equal(matrix.include.length, 2);
+  assert.equal(matrix.include.length, 4);
   assert.ok(matrix.include.every((j) => j.route.id === 'github-hosted-4vcpu'));
 });
 
@@ -341,6 +344,7 @@ test('routes.json records a cache backend field per route', () => {
 
 test('every workload with a priming script or cache list has cache paths', () => {
   for (const w of listWorkloads(join(root, 'workloads'))) {
+    if (existsSync(join(root, 'workloads', w, 'cold-only'))) continue;
     const list = readFileSync(join(root, 'workloads', w, 'cache-paths.txt'), 'utf8').split('\n').filter(Boolean);
     assert.ok(list.length > 0, w);
     for (const p of list) assert.ok(!p.startsWith('/') && !p.includes('..'), `${w}: ${p}`);
@@ -353,4 +357,21 @@ test('the Depot 4 vCPU route records no cache backend, so its cold rows carry th
   assert.equal(route.enabled, true);
   assert.equal(route.cacheBackend, null);
   assert.throws(() => assertCacheMode([route], 'warm'), /no recorded cache backend/);
+});
+
+test('a cold-only workload refuses a warm dispatch and still runs cold', () => {
+  const dir = join(root, 'workloads');
+  for (const w of ['docker', 'python']) {
+    assert.throws(() => assertWarmWorkloads(dir, [w], 'warm'), /cold only/);
+    assertWarmWorkloads(dir, [w], 'cold');
+  }
+  assertWarmWorkloads(dir, ['node-typescript', 'rust-analyzer'], 'warm');
+});
+
+test('docker and python stay off the schedule, and a warm dispatch of all leaves them out', () => {
+  const dir = join(root, 'workloads');
+  const available = listWorkloads(dir);
+  assert.deepEqual(schedulable(dir, available), ['node-typescript', 'rust-analyzer']);
+  assert.deepEqual(warmCapable(dir, available, 'warm'), ['node-typescript', 'rust-analyzer']);
+  assert.deepEqual(warmCapable(dir, available, 'cold'), available);
 });

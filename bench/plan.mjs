@@ -158,6 +158,24 @@ export function listWorkloads(dir) {
     .sort();
 }
 
+/** A workload with an `unscheduled` file runs by manual dispatch only. */
+export function schedulable(dir, available) {
+  return available.filter((id) => !existsSync(join(dir, id, 'unscheduled')));
+}
+
+/** A warm dispatch of `all` covers the workloads that have a warm arm. */
+export function warmCapable(dir, available, mode) {
+  return mode === 'cold' ? available : available.filter((id) => !existsSync(join(dir, id, 'cold-only')));
+}
+
+/** A workload with a `cold-only` file has no warm arm: a warm dispatch of it is refused. */
+export function assertWarmWorkloads(dir, workloads, mode) {
+  if (mode === 'cold') return;
+  for (const id of workloads) {
+    if (existsSync(join(dir, id, 'cold-only'))) throw new Error(`workload ${id} is cold only`);
+  }
+}
+
 /** Default to the free baseline. Every other route must be selected explicitly. */
 export function selectRoutes(routes, only) {
   if (only === undefined || only === '') only = FREE_BASELINE_ROUTE;
@@ -229,16 +247,19 @@ function main() {
     const suite = JSON.parse(readFileSync(join(root, 'suite.json'), 'utf8'));
     assertScheduledSuite(config, suite.suite);
     selected = scheduledRoutes(routes, config);
-    workloads = scheduledWorkloads(available, config);
+    workloads = scheduledWorkloads(schedulable(join(root, 'workloads'), available), config);
     repeats = config.repeats;
     assertScheduledFreeBaseline(selected, workloads, config);
   } else {
     repeats = parseRepeats(process.env.REPEATS ?? '1');
     selected = selectRoutes(routes, process.env.ROUTE ?? '');
-    workloads = selectWorkloads(selected, available, process.env.WORKLOAD ?? 'all', repeats);
     mode = parseCacheMode(process.env.CACHE_MODE ?? '');
+    const requested = process.env.WORKLOAD ?? 'all';
+    const offered = requested === 'all' ? warmCapable(join(root, 'workloads'), available, mode) : available;
+    workloads = selectWorkloads(selected, offered, requested, repeats);
   }
   assertCacheMode(selected, mode, scheduled);
+  assertWarmWorkloads(join(root, 'workloads'), workloads, mode);
   const matrix = buildMatrix(selected, workloads, repeats, mode);
   if (matrix.include.length === 0) throw new Error('the matrix is empty: no enabled route or no workload');
   const prime = buildPrimeMatrix(selected, workloads, mode);

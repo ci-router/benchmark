@@ -35,6 +35,8 @@ on:
           - all
           - node-typescript
           - rust-analyzer
+          - docker
+          - python
 
 permissions: {}
 

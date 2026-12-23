@@ -5,7 +5,7 @@ version. A change to any pin, toolchain or script makes a new one.
 
 Status: GitHub baseline collection plus bounded native Depot 2-vCPU and Boat
 default (4-vCPU) pilots.
-Four workloads are available; each paid pilot dispatch selects exactly one.
+Six workloads are available; each paid pilot dispatch selects exactly one.
 
 ## Why this exists
 
@@ -242,6 +242,8 @@ leaderboard shows them as separate entries.
 | Browser tests | memory, browser dependencies, image contents | to be chosen | later |
 | `docker`: pull, build and run | registry network, disk I/O, Docker itself | images `node:22`, `python:3.12-slim`, `ubuntu:24.04` and `postgres:17`, each by digest (`suite.json`) | 1 |
 | `python`: install and compute | package download and unpacking, a short compute | CPython 3.12.16 (python-build-standalone, checked against a SHA-256), packages pinned in `workloads/python/requirements.txt` | 1 |
+| `docker-caddy`: image build and tests | multi-core compile inside Docker, disk I/O, registry and module downloads | Caddy v2.11.9, commit `0d98caea58f794f88e709b1bef2880996a471bca`, base images by digest (`suite.json`) | 1 |
+| `python-django`: install and tests | four Python processes, package install | Django 6.1.4, commit `839abf0081a919cce3b73c11830df1a3482f2443`, CPython 3.12.16, packages pinned in `workloads/python-django/requirements.txt` | 1 |
 
 - **rust-analyzer:** `cargo build --release --locked --offline --bin rust-analyzer`
   after `cargo fetch --locked` in setup. It is pure Rust, needs only a C linker,
@@ -257,6 +259,20 @@ leaderboard shows them as separate entries.
   fails the workload. Cold only.
 - **python:** setup downloads the pinned CPython. Work runs `pip install` of the
   pinned packages with an empty pip cache, imports them and runs one SVD. Cold only.
+- **docker-caddy:** setup checks the runner's Docker and clones Caddy. Work is one
+  `docker build` of a multi-stage Dockerfile: `go mod download`, a release build,
+  `go test -short ./...` and a small final image. It then starts that image and
+  checks that it answers. One test is left out (`TestFileRotationPreserveMode`,
+  which reads a directory while the server still writes to it). Base images come
+  from Docker Hub or the runner's mirror of it and Go modules from the Go proxy. A
+  runner without Docker fails the workload. Cold only.
+- **python-django:** setup downloads the pinned CPython and clones Django. Work
+  installs the pinned packages with an empty pip cache and runs Django's own test
+  suite on SQLite with four processes: 18,924 tests, checked on every run. Left out:
+  the `migrations` app, whose tests import files written a moment earlier and
+  sometimes miss them, and `gis_tests`, which need a spatial database. On a root
+  runner the tests give up root's file permissions, which five of them check.
+  Cold only.
 - **TypeScript:** the tag `v7.0.2` points to a commit whose tree is the
   JavaScript code base (its `package.json` says version 6.0.0), so it is a Node
   project. Setup runs `npm ci`. Work runs `hereby local` (build the compiler) and
@@ -330,6 +346,9 @@ run under. Results are scored per version and never mixed.
 
 - `docker` and `python` were added to 0.2.0 without a new version: no pin, toolchain or
   script of the two earlier workloads changed, so their rows stay comparable.
+- `docker-caddy` and `python-django` were added the same way. They replace `docker` and
+  `python` on ci-router.com, which ran for 23 to 62 seconds on GitHub's runner. The
+  names are new so that rows never mix. The two short workloads stay for manual runs.
 - **0.2.0** replaces the `rust-ripgrep` workload (a build of 18 to 29 seconds,
   too short to measure with 1-second step timings) with `rust-analyzer`.
 - **0.1.0** rows under `results/0.1.0` keep their meaning: they were run with
@@ -773,7 +792,7 @@ Manual dispatch remains available.
 `schedule.json` is an explicit external-program enrollment: `program` is
 `external`, `suite` is `0.2.0`, the routes are exactly the public
 `github-hosted-4vcpu` baseline, the workloads are exactly `node-typescript` and
-`rust-analyzer` (`docker` and `python` are marked `unscheduled`), and there is exactly one repeat. The schedule assumes the
+`rust-analyzer` (the four others are marked `unscheduled`), and there is exactly one repeat. The schedule assumes the
 public repository's standard GitHub-hosted runner has no execution charge
 (`$0/day`). Adding or enabling an unrelated route does not enroll it or stop
 baseline planning. Changes to the workload set or the enrolled baseline's runner

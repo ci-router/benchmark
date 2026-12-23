@@ -37,6 +37,8 @@ on:
           - rust-analyzer
           - docker
           - python
+          - docker-caddy
+          - python-django
 
 permissions: {}
 

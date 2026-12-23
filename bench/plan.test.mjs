@@ -310,7 +310,7 @@ test('default manual dispatch stays on the free baseline and does not enroll Dep
   const selected = selectRoutes(routes, '');
   const workloads = selectWorkloads(selected, available, 'all', 1);
   const matrix = buildMatrix(selected, workloads, 1);
-  assert.equal(matrix.include.length, 4);
+  assert.equal(matrix.include.length, 6);
   assert.ok(matrix.include.every((j) => j.route.id === 'github-hosted-4vcpu'));
 });
 
@@ -361,14 +361,14 @@ test('the Depot 4 vCPU route records no cache backend, so its cold rows carry th
 
 test('a cold-only workload refuses a warm dispatch and still runs cold', () => {
   const dir = join(root, 'workloads');
-  for (const w of ['docker', 'python']) {
+  for (const w of ['docker', 'python', 'docker-caddy', 'python-django']) {
     assert.throws(() => assertWarmWorkloads(dir, [w], 'warm'), /cold only/);
     assertWarmWorkloads(dir, [w], 'cold');
   }
   assertWarmWorkloads(dir, ['node-typescript', 'rust-analyzer'], 'warm');
 });
 
-test('docker and python stay off the schedule, and a warm dispatch of all leaves them out', () => {
+test('the docker and python workloads stay off the schedule, and a warm dispatch of all leaves them out', () => {
   const dir = join(root, 'workloads');
   const available = listWorkloads(dir);
   assert.deepEqual(schedulable(dir, available), ['node-typescript', 'rust-analyzer']);

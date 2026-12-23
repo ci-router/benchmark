@@ -175,7 +175,7 @@ Manual dispatch remains available.
 `schedule.json` is an explicit external-program enrollment: `program` is
 `external`, `suite` is `0.2.0`, the routes are exactly the public
 `github-hosted-4vcpu` baseline, the workloads are exactly `node-typescript` and
-`rust-analyzer` (`docker` and `python` are marked `unscheduled`), and there is exactly one repeat. The schedule assumes the
+`rust-analyzer` (the four others are marked `unscheduled`), and there is exactly one repeat. The schedule assumes the
 public repository's standard GitHub-hosted runner has no execution charge
 (`$0/day`). Adding or enabling an unrelated route does not enroll it or stop
 baseline planning. Changes to the workload set or the enrolled baseline's runner

@@ -27,6 +27,23 @@
     "python": {
       "kind": "python install and compute",
       "toolchain": "python 3.12.16"
+    },
+    "docker-caddy": {
+      "kind": "docker image build and tests",
+      "repository": "https://github.com/caddyserver/caddy",
+      "tag": "v2.11.9",
+      "commit": "0d98caea58f794f88e709b1bef2880996a471bca",
+      "images": {
+        "golang": "golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e",
+        "debian": "debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
+      }
+    },
+    "python-django": {
+      "kind": "python install and tests",
+      "repository": "https://github.com/django/django",
+      "tag": "6.1.4",
+      "commit": "839abf0081a919cce3b73c11830df1a3482f2443",
+      "toolchain": "python 3.12.16"
     }
   }
 }

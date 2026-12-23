@@ -1,0 +1,15 @@
+{
+  "repo": "ci-router/benchmark",
+  "runId": 51246065376,
+  "attempt": 1,
+  "headSha": "40420da4b929379a79ec9384f279800210f87d63",
+  "jobs": [
+    {
+      "jobId": 158294187131,
+      "name": "run namespace-hosted-4vcpu docker 1",
+      "route": "namespace-hosted-4vcpu",
+      "archived": false,
+      "reason": "route-not-enabled"
+    }
+  ]
+}

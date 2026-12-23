@@ -58,5 +58,61 @@
   {
     "run": "46216234232-1",
     "reason": "briq large profile sampled 26-29 Nov on the 8.4 GB root image before the /ci bind mount (#1406) and 20 GB root disk; superseded by the 2 Dec requalification cohort (Sylvain, 2 Dec)"
+  },
+  {
+    "run": "51244627367-1",
+    "reason": "CI Router auto mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51245525906-1",
+    "reason": "CI Router fast mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51249177708-1",
+    "reason": "CI Router auto mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51250152548-1",
+    "reason": "CI Router fast mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51254050050-1",
+    "reason": "CI Router auto mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51255079126-1",
+    "reason": "CI Router fast mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51258787096-1",
+    "reason": "CI Router auto mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51259547131-1",
+    "reason": "CI Router fast mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51263360947-1",
+    "reason": "CI Router auto mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51264050324-1",
+    "reason": "CI Router fast mode, rust-analyzer: the route was chosen on 29 Nov and kept, so the run does not show what a new repository gets; repeated on 23 Dec under a new job name"
+  },
+  {
+    "run": "51246745165-1",
+    "reason": "Orble python: the job waited 76 to 351 s because another benchmark job of ours held the only Orble slot of the staging environment; repeated on 23 Dec"
+  },
+  {
+    "run": "51261473219-1",
+    "reason": "Orble python: the job waited 76 to 351 s because another benchmark job of ours held the only Orble slot of the staging environment; repeated on 23 Dec"
+  },
+  {
+    "run": "51276832175-1",
+    "reason": "Orble python: the job waited 76 to 351 s because another benchmark job of ours held the only Orble slot of the staging environment; repeated on 23 Dec"
+  },
+  {
+    "run": "51246065376-1",
+    "reason": "Namespace docker: no runner was assigned in 42 minutes and we cancelled the run, so nothing was measured"
   }
 ]

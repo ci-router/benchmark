@@ -5,9 +5,7 @@
     "github-hosted-4vcpu"
   ],
   "workloads": [
-    "docker",
     "node-typescript",
-    "python",
     "rust-analyzer"
   ],
   "repeats": 1,

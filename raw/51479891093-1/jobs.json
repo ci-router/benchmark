@@ -1,0 +1,370 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 159089618422,
+      "run_id": 51479891093,
+      "workflow_name": "benchmark",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/ci-router/benchmark/actions/runs/51479891093",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVlNPg88AAAAlCnrt9g",
+      "head_sha": "ba2c497199d010292301981575bb84d6c637ee56",
+      "url": "https://api.github.com/repos/ci-router/benchmark/actions/jobs/159089618422",
+      "html_url": "https://github.com/ci-router/benchmark/actions/runs/51479891093/job/159089618422",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-24T01:10:33Z",
+      "started_at": "2026-12-24T01:10:49Z",
+      "completed_at": "2026-12-24T01:11:16Z",
+      "name": "plan",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-24T01:10:50Z",
+          "completed_at": "2026-12-24T01:10:50Z"
+        },
+        {
+          "name": "Set up runner",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-24T01:10:51Z",
+          "completed_at": "2026-12-24T01:10:51Z"
+        },
+        {
+          "name": "checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-24T01:10:51Z",
+          "completed_at": "2026-12-24T01:10:52Z"
+        },
+        {
+          "name": "node",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-24T01:10:52Z",
+          "completed_at": "2026-12-24T01:10:57Z"
+        },
+        {
+          "name": "validate benchmark scripts",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-24T01:10:57Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        },
+        {
+          "name": "matrix",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-24T01:11:12Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        },
+        {
+          "name": "Post node",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-12-24T01:11:12Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        },
+        {
+          "name": "Post checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-12-24T01:11:12Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        },
+        {
+          "name": "Complete runner",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 12,
+          "started_at": "2026-12-24T01:11:12Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-24T01:11:12Z",
+          "completed_at": "2026-12-24T01:11:12Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/ci-router/benchmark/check-runs/159089618422",
+      "labels": [
+        "ubicloud-standard-2-ubuntu-2404"
+      ],
+      "runner_id": 574,
+      "runner_name": "grfsz9jtrvn66k1wp9vtqcsjy6",
+      "runner_group_id": 1,
+      "runner_group_name": "Default"
+    },
+    {
+      "id": 159089995200,
+      "run_id": 51479891093,
+      "workflow_name": "benchmark",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/ci-router/benchmark/actions/runs/51479891093",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVlNPg88AAAAlCoCtwA",
+      "head_sha": "ba2c497199d010292301981575bb84d6c637ee56",
+      "url": "https://api.github.com/repos/ci-router/benchmark/actions/jobs/159089995200",
+      "html_url": "https://github.com/ci-router/benchmark/actions/runs/51479891093/job/159089995200",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-24T01:11:16Z",
+      "started_at": "2026-12-24T01:11:18Z",
+      "completed_at": "2026-12-24T01:16:57Z",
+      "name": "run depot-ubuntu-4vcpu node-typescript 1",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-24T01:11:22Z",
+          "completed_at": "2026-12-24T01:11:22Z"
+        },
+        {
+          "name": "checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-24T01:11:22Z",
+          "completed_at": "2026-12-24T01:11:23Z"
+        },
+        {
+          "name": "fingerprint",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-24T01:11:23Z",
+          "completed_at": "2026-12-24T01:11:23Z"
+        },
+        {
+          "name": "cache paths",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 4,
+          "started_at": "2026-12-24T01:11:23Z",
+          "completed_at": "2026-12-24T01:11:23Z"
+        },
+        {
+          "name": "restore cache",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 5,
+          "started_at": "2026-12-24T01:11:23Z",
+          "completed_at": "2026-12-24T01:11:23Z"
+        },
+        {
+          "name": "measure restore",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-12-24T01:11:23Z",
+          "completed_at": "2026-12-24T01:11:23Z"
+        },
+        {
+          "name": "setup",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-24T01:11:23Z",
+          "completed_at": "2026-12-24T01:11:35Z"
+        },
+        {
+          "name": "work",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-24T01:11:35Z",
+          "completed_at": "2026-12-24T01:16:55Z"
+        },
+        {
+          "name": "upload fingerprint",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-12-24T01:16:55Z",
+          "completed_at": "2026-12-24T01:16:56Z"
+        },
+        {
+          "name": "Post checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-24T01:16:56Z",
+          "completed_at": "2026-12-24T01:16:56Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-24T01:16:56Z",
+          "completed_at": "2026-12-24T01:16:56Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/ci-router/benchmark/check-runs/159089995200",
+      "labels": [
+        "depot-ubuntu-24.04-4"
+      ],
+      "runner_id": 6613,
+      "runner_name": "depot-01a29fb8f07f753eb5a9851eb7e4b04d",
+      "runner_group_id": 1,
+      "runner_group_name": "default"
+    },
+    {
+      "id": 159089997553,
+      "run_id": 51479891093,
+      "workflow_name": "benchmark",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/ci-router/benchmark/actions/runs/51479891093",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVlNPg88AAAAlCoC28Q",
+      "head_sha": "ba2c497199d010292301981575bb84d6c637ee56",
+      "url": "https://api.github.com/repos/ci-router/benchmark/actions/jobs/159089997553",
+      "html_url": "https://github.com/ci-router/benchmark/actions/runs/51479891093/job/159089997553",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-24T01:11:17Z",
+      "started_at": "2026-12-24T01:11:17Z",
+      "completed_at": "2026-12-24T01:11:16Z",
+      "name": "prime ${{ matrix.route.id }} ${{ matrix.workload }}",
+      "steps": [],
+      "check_run_url": "https://api.github.com/repos/ci-router/benchmark/check-runs/159089997553",
+      "labels": [],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    },
+    {
+      "id": 159092965856,
+      "run_id": 51479891093,
+      "workflow_name": "benchmark",
+      "head_branch": "main",
+      "run_url": "https://api.github.com/repos/ci-router/benchmark/actions/runs/51479891093",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVlNPg88AAAAlCq4B4A",
+      "head_sha": "ba2c497199d010292301981575bb84d6c637ee56",
+      "url": "https://api.github.com/repos/ci-router/benchmark/actions/jobs/159092965856",
+      "html_url": "https://github.com/ci-router/benchmark/actions/runs/51479891093/job/159092965856",
+      "status": "in_progress",
+      "conclusion": null,
+      "created_at": "2026-12-24T01:16:57Z",
+      "started_at": "2026-12-24T01:17:13Z",
+      "completed_at": null,
+      "name": "collect",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-24T01:17:14Z",
+          "completed_at": "2026-12-24T01:17:15Z"
+        },
+        {
+          "name": "Set up runner",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-24T01:17:15Z",
+          "completed_at": "2026-12-24T01:17:15Z"
+        },
+        {
+          "name": "checkout",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-24T01:17:15Z",
+          "completed_at": "2026-12-24T01:17:16Z"
+        },
+        {
+          "name": "node",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-24T01:17:16Z",
+          "completed_at": "2026-12-24T01:17:21Z"
+        },
+        {
+          "name": "download fingerprints",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-24T01:17:21Z",
+          "completed_at": "2026-12-24T01:17:22Z"
+        },
+        {
+          "name": "collect",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-24T01:17:22Z",
+          "completed_at": "2026-12-24T01:17:23Z"
+        },
+        {
+          "name": "archive raw data",
+          "status": "in_progress",
+          "conclusion": null,
+          "number": 7,
+          "started_at": "2026-12-24T01:17:23Z",
+          "completed_at": null
+        },
+        {
+          "name": "publish to the results branch",
+          "status": "pending",
+          "conclusion": null,
+          "number": 8,
+          "started_at": null,
+          "completed_at": null
+        },
+        {
+          "name": "Post node",
+          "status": "pending",
+          "conclusion": null,
+          "number": 14,
+          "started_at": null,
+          "completed_at": null
+        },
+        {
+          "name": "Post checkout",
+          "status": "pending",
+          "conclusion": null,
+          "number": 15,
+          "started_at": null,
+          "completed_at": null
+        },
+        {
+          "name": "Complete runner",
+          "status": "pending",
+          "conclusion": null,
+          "number": 16,
+          "started_at": null,
+          "completed_at": null
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/ci-router/benchmark/check-runs/159092965856",
+      "labels": [
+        "ubicloud-standard-2-ubuntu-2404"
+      ],
+      "runner_id": 575,
+      "runner_name": "grcx60kx8qgp3g54dm24dsmt55",
+      "runner_group_id": 1,
+      "runner_group_name": "Default"
+    }
+  ]
+}

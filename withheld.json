@@ -114,5 +114,9 @@
   {
     "run": "51246065376-1",
     "reason": "Namespace docker: no runner was assigned in 42 minutes and we cancelled the run, so nothing was measured"
+  },
+  {
+    "run": "51476633515",
+    "reason": "CIR-1507 same-day native vs via TypeScript re-run, held until the Captain approves the dry run (Captain, 23 Dec 23:41Z)"
   }
 ]

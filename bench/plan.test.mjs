@@ -297,10 +297,10 @@ test('the committed schedule validates against the committed routes, workloads a
   const selected = scheduledRoutes(routes, config);
   assert.deepEqual(selected, [baseline]);
   const workloads = scheduledWorkloads(schedulable(join(root, 'workloads'), available), config);
-  assert.deepEqual(workloads, ['node-typescript', 'rust-analyzer']);
+  assert.deepEqual(workloads, ['docker-caddy', 'node-typescript', 'python-django', 'rust-analyzer']);
   assert.equal(assertScheduledFreeBaseline(selected, workloads, config), 0);
   const matrix = buildMatrix(selected, workloads, config.repeats);
-  assert.equal(matrix.include.length, 2);
+  assert.equal(matrix.include.length, 4);
   assert.ok(matrix.include.every((j) => j.route.id === 'github-hosted-4vcpu'));
 });
 
@@ -368,10 +368,10 @@ test('a cold-only workload refuses a warm dispatch and still runs cold', () => {
   assertWarmWorkloads(dir, ['node-typescript', 'rust-analyzer'], 'warm');
 });
 
-test('the docker and python workloads stay off the schedule, and a warm dispatch of all leaves them out', () => {
+test('the short docker and python workloads stay off the schedule, and a warm dispatch of all leaves them out', () => {
   const dir = join(root, 'workloads');
   const available = listWorkloads(dir);
-  assert.deepEqual(schedulable(dir, available), ['node-typescript', 'rust-analyzer']);
+  assert.deepEqual(schedulable(dir, available), ['docker-caddy', 'node-typescript', 'python-django', 'rust-analyzer']);
   assert.deepEqual(warmCapable(dir, available, 'warm'), ['node-typescript', 'rust-analyzer']);
   assert.deepEqual(warmCapable(dir, available, 'cold'), available);
 });

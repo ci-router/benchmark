@@ -162,5 +162,9 @@
   {
     "run": "51477870790",
     "reason": "CIR-1507 same-day native vs via TypeScript re-run, held until the Captain approves the dry run (Captain, 23 Dec 23:41Z)"
+  },
+  {
+    "run": "51477874544",
+    "reason": "CIR-1507 same-day native vs via TypeScript re-run, held until the Captain approves the dry run (Captain, 23 Dec 23:41Z)"
   }
 ]
